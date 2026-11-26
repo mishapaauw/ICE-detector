@@ -5,7 +5,8 @@ Inputs:
   --regions       regions/regions.tsv (regions kept after merging and --min-orfs)
   --region-genes  regions/region_genes.tsv: gene -> region (incl. merge-gap genes)
   --tables        PPanGGOLiN table/ folder: gene -> RGP membership for all RGPs
-  --macsyfinder   folder with one MacSyFinder output folder per genome
+  --macsyfinder   MacSyFinder output: <genome>/<contig>/best_solution.tsv
+                  (older runs: <genome>/best_solution.tsv)
 Outputs (in --outdir):
   conjugation_hits.tsv  every hit of the best solution, with the kept region
                         (region_id) and the PPanGGOLiN RGP (rgp_id, any size) it lies in
@@ -36,13 +37,15 @@ def gene_to_rgp(tables_dir):
 
 def load_hits(msf_dir, region_of, rgp_of):
     hits = []
-    for best in sorted(Path(msf_dir).glob("*/best_solution.tsv")):
+    msf_dir = Path(msf_dir)
+    for best in sorted(msf_dir.rglob("best_solution.tsv")):
+        genome = best.relative_to(msf_dir).parts[0]
         for h in read_tsv(best, comment="#"):
             if not h.get("hit_id"):
                 continue
             model = h["model_fqn"].split("/")[-1]  # e.g. T4SS_typeG, dCONJ_typeF, MOB
             hits.append({
-                "genome": best.parent.name, "hit_id": h["hit_id"],
+                "genome": genome, "hit_id": h["hit_id"],
                 "gene_name": h["gene_name"], "model": model, "sys_id": h["sys_id"],
                 "hit_status": h["hit_status"], "hit_i_eval": h["hit_i_eval"],
                 "region_id": region_of.get(h["hit_id"], ""),

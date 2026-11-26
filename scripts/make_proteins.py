@@ -1,8 +1,13 @@
 #!/usr/bin/env python
-"""Translate PPanGGOLiN gene sequences into one protein FASTA per genome.
+"""Translate PPanGGOLiN gene sequences into protein FASTA files.
 
-Proteins are written in genomic order (sorted by start in table/<genome>.tsv)
-with PPanGGOLiN gene IDs, as MacSyFinder's ordered_replicon mode requires.
+Writes <outdir>/<genome>.faa (all contigs; used by hmmsearch) and
+<outdir>/by_contig/<genome>/<contig>.faa (one file per contig). MacSyFinder's
+ordered_replicon mode treats one file as one replicon, so it runs per contig:
+otherwise a system could span two contigs, and a circular topology would join
+the last contig to the first.
+Proteins are written in genomic order (sorted by contig, then start in
+table/<genome>.tsv) with PPanGGOLiN gene IDs.
 Translation uses NCBI table 11; the first codon is always written as M and the
 trailing stop is removed. Internal stops (rare; fragmented genes) become X.
 """
@@ -20,6 +25,14 @@ def translate(nt):
     return ("M" + aa[1:]).replace("*", "X") if aa else aa
 
 
+def write_faa(path, records):
+    with open(path, "w") as fh:
+        for gene, aa in records:
+            fh.write(f">{gene}\n")
+            for i in range(0, len(aa), 60):
+                fh.write(aa[i:i + 60] + "\n")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--genes", required=True, help="all_genes.fna from `ppanggolin fasta --genes all`")
@@ -35,17 +48,18 @@ def main():
         with open(table) as fh:
             genes = sorted(csv.DictReader(fh, delimiter="\t"),
                            key=lambda g: (g["contig"], int(g["start"])))
-        n = 0
-        with open(out / f"{table.stem}.faa", "w") as fh:
-            for g in genes:
-                if g["gene"] not in seqs:
-                    continue  # non-CDS features (e.g. RNA genes)
-                aa = translate(seqs[g["gene"]])
-                fh.write(f">{g['gene']}\n")
-                for i in range(0, len(aa), 60):
-                    fh.write(aa[i:i + 60] + "\n")
-                n += 1
-        print(f"{table.stem}: {n} proteins")
+        by_contig = {}
+        for g in genes:
+            if g["gene"] not in seqs:
+                continue  # non-CDS features (e.g. RNA genes)
+            by_contig.setdefault(g["contig"], []).append((g["gene"], translate(seqs[g["gene"]])))
+        write_faa(out / f"{table.stem}.faa", [r for recs in by_contig.values() for r in recs])
+        cdir = out / "by_contig" / table.stem
+        cdir.mkdir(parents=True, exist_ok=True)
+        for contig, recs in by_contig.items():
+            write_faa(cdir / f"{contig}.faa", recs)
+        print(f"{table.stem}: {sum(map(len, by_contig.values()))} proteins "
+              f"on {len(by_contig)} contigs")
 
 
 if __name__ == "__main__":

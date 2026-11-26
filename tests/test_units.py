@@ -36,31 +36,42 @@ def test_fasta_list_rejects_duplicate_contig_names(tmp_path):
         make_fasta_list.build_list(tmp_path)
 
 
-def test_extract_chromosomes_keeps_largest_contig_only(tmp_path):
-    inp, out = tmp_path / "in", tmp_path / "chrom"
-    inp.mkdir()
-    write_fasta(inp / "g1.fna", [("p1", "ACGT"), ("chr1", "ACGTACGTAC\nGTAC"), ("p2", "AC")])
-    write_fasta(inp / "g2.fasta", [("chr2", "AAAA"), ("p3", "CCCC")])  # tie: first wins
-    before = (inp / "g1.fna").read_text()
-    report = make_fasta_list.extract_chromosomes(inp, out)
-    assert (inp / "g1.fna").read_text() == before                 # input untouched
-    assert (out / "g1.fasta").read_text() == ">chr1\nACGTACGTAC\nGTAC\n"
-    assert [r["kept_contig"] for r in report] == ["chr1", "chr2"]
-    assert report[0]["kept_length"] == 14 and report[0]["assembly_length"] == 20
-    assert report[0]["dropped_contigs"] == "p1:4,p2:2"
-    assert [r[2:] for r in make_fasta_list.build_list(out)] == [["chr1"], ["chr2"]]
-
-
-def test_extract_chromosomes_allows_same_plasmid_names_across_genomes(tmp_path):
+def test_contig_report_lists_every_contig(tmp_path):
     inp = tmp_path / "in"
     inp.mkdir()
-    write_fasta(inp / "g1.fasta", [("chr1", "ACGTACGT"), ("plasmid1", "ACG")])
-    write_fasta(inp / "g2.fasta", [("chr2", "ACGTACGT"), ("plasmid1", "ACG")])
-    make_fasta_list.extract_chromosomes(inp, tmp_path / "chrom")
-    assert len(make_fasta_list.build_list(tmp_path / "chrom")) == 2
+    write_fasta(inp / "g1.fna", [("p1", "ACGT"), ("chr1", "ACGTACGTAC\nGTAC"), ("p2", "AC")])
+    write_fasta(inp / "g2.fasta", [("chr2", "AAAA"), ("p3", "CCCC")])  # tie: first is rank 1
+    before = (inp / "g1.fna").read_text()
+    report = make_fasta_list.contig_report(inp)
+    assert (inp / "g1.fna").read_text() == before                 # input untouched
+    assert [(r["genome"], r["contig"], r["length"], r["rank"]) for r in report] == [
+        ("g1", "p1", 4, 2), ("g1", "chr1", 14, 1), ("g1", "p2", 2, 3),
+        ("g2", "chr2", 4, 1), ("g2", "p3", 4, 2)]
+    assert report[1]["assembly_fraction"] == 0.7
+    # the fasta list points to the input files and lists all contigs
+    rows = make_fasta_list.build_list(inp)
+    assert rows[0][1] == str((inp / "g1.fna").resolve())
+    assert rows[0][2:] == ["p1", "chr1", "p2"]
+
+
+def test_fasta_list_rejects_same_plasmid_name_in_two_genomes(tmp_path):
+    write_fasta(tmp_path / "g1.fasta", [("chr1", "ACGTACGT"), ("plasmid1", "ACG")])
+    write_fasta(tmp_path / "g2.fasta", [("chr2", "ACGTACGT"), ("plasmid1", "ACG")])
+    with pytest.raises(SystemExit, match="plasmid1"):
+        make_fasta_list.build_list(tmp_path)
 
 
 # --- extract_regions -----------------------------------------------------------
+
+@pytest.mark.parametrize("length, whole, expected", [
+    (950, False, True),     # covers 95% of the contig: a plasmid
+    (900, False, True),     # exactly the cutoff
+    (500, False, False),    # region within a plasmid or chromosome
+    (100, True, True),      # PPanGGOLiN wholeContig flag
+])
+def test_is_whole_plasmid(length, whole, expected):
+    assert extract_regions.is_whole_plasmid(length, 1000, whole, 0.9) is expected
+
 
 def test_parse_and_cut_coordinates():
     seq = "ABCDEFGHIJ"
@@ -364,11 +375,12 @@ def test_build_table_counts_seven_evidence_items(tmp_path):
         pd.DataFrame(rows).to_csv(path, sep="\t", index=False)
     rid = ["R1", "R2"]
     tsv("regions/regions.tsv", [{"region_id": r, "spot_id": "spot_1", "genome": "g", "contig": "c",
-                                 "start": 1, "end": 100, "length": 100, "n_orfs": 10,
+                                 "contig_length": 1000, "start": 1, "end": 100, "length": 100, "n_orfs": 10,
                                  "coordinates": "1..100", "contig_border": False,
                                  "whole_contig": False, "rgp_ids": r, "n_merged": 1,
                                  "rgp_start": 1, "rgp_end": 100, "extended_left": 0,
-                                 "extended_right": 0, "extended_by": ""}
+                                 "extended_right": 0, "extended_by": "",
+                                 "trimmed_left": 0, "trimmed_right": 0}
                                 for r in rid])
     tsv("conjugation/conjugation.tsv", [
         {"region_id": "R1", "conj_system": True, "conj_systems": "x", "dconj_system": False,
@@ -495,3 +507,65 @@ def test_extend_edges_limits():
     # contig start: never below index 0
     assert extract_regions.extend_edges(cg, 2, 4, {"g1": {"T4SS"}}, 3, set())[:2] == (1, 4)
     assert extract_regions.extend_edges(cg, 0, 4, {}, 3, set())[:2] == (0, 4)
+
+
+# --- extract_regions: trimming back to a tRNA next to an integrase -------------------
+
+def test_trim_to_trna_left_and_right():
+    cg = contig_genes(40)
+    # region g5..g30; tRNA between g9 and g10 with integrase g10 (left);
+    # tRNA between g26 and g27 with integrase g25, 2 genes inside it (right)
+    mob = {"g10": {"Tyr"}, "g25": {"Ser"}, "g15": {"MOBQ"}}
+    trnas = [(9920, 9990), (26920, 26990)]
+    assert extract_regions.trim_to_trna(cg, 5, 30, mob, 3, trnas) == (10, 26, 5, 4)
+
+
+def test_trim_to_trna_conditions():
+    cg = contig_genes(40)
+    trna = [(9920, 9990)]                      # between g9 and g10
+    # integrase 4 genes inside the tRNA: too far with gap 3
+    assert extract_regions.trim_to_trna(cg, 5, 30, {"g13": {"Tyr"}}, 3, trna) == (5, 30, 0, 0)
+    # mobility gene in the part that would be cut away: keep the region whole
+    mob = {"g10": {"Tyr"}, "g7": {"MOBQ"}}
+    assert extract_regions.trim_to_trna(cg, 5, 30, mob, 3, trna) == (5, 30, 0, 0)
+    # a DDE transposase is not a mobility gene here, a relaxase is not an integrase
+    assert extract_regions.trim_to_trna(cg, 5, 30, {"g10": {"MOBQ"}}, 3, trna) == (5, 30, 0, 0)
+    # gap 0 = off; no tRNA; tRNA outside the region
+    assert extract_regions.trim_to_trna(cg, 5, 30, {"g10": {"Tyr"}}, 0, trna) == (5, 30, 0, 0)
+    assert extract_regions.trim_to_trna(cg, 5, 30, {"g10": {"Tyr"}}, 3, []) == (5, 30, 0, 0)
+    assert extract_regions.trim_to_trna(cg, 11, 30, {"g12": {"Tyr"}}, 3, trna) == (11, 30, 0, 0)
+
+
+# --- per-contig proteins and MacSyFinder hits -------------------------------------
+
+def test_make_proteins_writes_one_file_per_contig(tmp_path, monkeypatch):
+    import sys
+    import make_proteins
+    write_fasta(tmp_path / "genes.fna", [("g_1", "ATGAAATAA"), ("g_2", "ATGCCCTAA"),
+                                         ("g_3", "ATGGGGTAA")])
+    (tmp_path / "table").mkdir()
+    pd.DataFrame([{"gene": "g_2", "contig": "chr", "start": 50},
+                  {"gene": "g_1", "contig": "chr", "start": 10},
+                  {"gene": "g_3", "contig": "pl", "start": 5}]).to_csv(
+        tmp_path / "table" / "G.tsv", sep="\t", index=False)
+    out = tmp_path / "prot"
+    monkeypatch.setattr(sys, "argv", ["make_proteins.py", "--genes", str(tmp_path / "genes.fna"),
+                                      "--tables", str(tmp_path / "table"), "-o", str(out)])
+    make_proteins.main()
+    assert (out / "G.faa").read_text() == ">g_1\nMK\n>g_2\nMP\n>g_3\nMG\n"
+    assert (out / "by_contig" / "G" / "chr.faa").read_text() == ">g_1\nMK\n>g_2\nMP\n"
+    assert (out / "by_contig" / "G" / "pl.faa").read_text() == ">g_3\nMG\n"
+
+
+def test_load_hits_reads_per_contig_folders(tmp_path):
+    import summarize_conjugation
+    header = "replicon\thit_id\tgene_name\tmodel_fqn\tsys_id\thit_status\thit_i_eval\n"
+    for contig, gene in (("chr", "g_1"), ("pl", "g_3")):
+        d = tmp_path / "G" / contig
+        d.mkdir(parents=True)
+        (d / "best_solution.tsv").write_text(
+            "# comment\n" + header +
+            f"{contig}\t{gene}\tT4SS_MOBQ\tCONJScan/Chromosome/MOB\t{contig}_MOB_1\tmandatory\t1e-9\n")
+    hits = summarize_conjugation.load_hits(tmp_path, {"g_3": "R1"}, {})
+    assert [(h["genome"], h["hit_id"], h["region_id"]) for h in hits] == [
+        ("G", "g_1", ""), ("G", "g_3", "R1")]

@@ -138,7 +138,7 @@ def main():
                                 res / "ppanggolin" / "regions_of_genomic_plasticity.tsv")
     df["spot_n_genomes"] = df["spot_id"].map(lambda s: region_spot_genomes(s, counts))
 
-    cols = ["region_id", "genome", "contig", "start", "end", "length", "n_orfs",
+    cols = ["region_id", "genome", "contig", "contig_length", "start", "end", "length", "n_orfs",
             "spot_id", "spot_n_genomes", "category", "mobility_genes", "evidence_count",
             *EVIDENCE,
             "element_start", "element_end",
@@ -150,7 +150,7 @@ def main():
             "dr_length", "dr_seq", "dr_genome_copies", "dr_left_start", "dr_left_end",
             "dr_right_start", "dr_right_end", "dr_left_offset", "dr_right_offset",
             "coordinates", "contig_border", "rgp_ids", "n_merged", "rgp_start", "rgp_end",
-            "extended_left", "extended_right", "extended_by"]
+            "extended_left", "extended_right", "extended_by", "trimmed_left", "trimmed_right"]
     df = df[cols].sort_values(
         ["category", "evidence_count", "genome", "start"],
         key=lambda s: s.map(CATEGORY_ORDER) if s.name == "category" else s,

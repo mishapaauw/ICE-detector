@@ -30,7 +30,9 @@ def test_pipeline_reproduces_expected_candidates(tmp_path):
     norm = lambda d: d[COLS].fillna("").astype(str).sort_values("region_id").reset_index(drop=True)
     pd.testing.assert_frame_equal(norm(got), norm(exp))
 
-    # only temporary chromosome copies were used, and they are gone
-    assert not (tmp_path / "tmp_chromosomes").exists()
-    kept = pd.read_csv(tmp_path / "input_contigs.tsv", sep="\t")
-    assert len(kept) == len(list((ROOT / "data" / "test").glob("*.fasta")))
+    # every contig of every genome is listed, and no region covers a whole contig
+    contigs = pd.read_csv(tmp_path / "input_contigs.tsv", sep="\t")
+    n_contigs = sum(open(f).read().count(">") for f in (ROOT / "data" / "test").glob("*.fasta"))
+    assert len(contigs) == n_contigs
+    regions = pd.read_csv(tmp_path / "final" / "all_regions.tsv", sep="\t")
+    assert (regions["length"] / regions["contig_length"] < 0.9).all()

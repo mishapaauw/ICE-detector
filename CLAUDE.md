@@ -15,6 +15,8 @@ The algorithm should be the following:
 4. Shared helper module (`scripts/common.py`) instead of duplicated code; portable `environment.yml`.
 5. Integrase detection (Pfam HMMs, hmmsearch) and tRNA proximity (pyaragorn), both added to the evidence.
 6. Merge neighbouring RGPs (few genes apart) into one region before the `--min-orfs` filter.
+7. Reimplement the selection of contigs in the genome. I want to consider *all* contigs not just the largest one. It should not report full plasmids, though. 
+8. Make a plan for a 'single genome mode', i.e., a run mode where you would not use the ppanggolin spots. This is to identify possible ICE/IMEs that are conserved in the genome set (and therefore don't show up as spots) The question is then: how to select and how todelineate the element? Selection probably works on identifying at least n evidence compenents, delineation on GC content perhaps?
 
 ## Layout
 
@@ -32,7 +34,7 @@ The algorithm should be the following:
 - Never print long files (e.g. full genome fasta). Use head, wc -l, cut, or write a summary script.
 - Set seeds and record tool versions in every output folder.
 - Don't change expected test outputs to make tests pass; ask me instead.
-- Input genome FASTA files (chromosome + plasmids) are only read, never changed: other tools in the larger pipeline (e.g. geNomad) need them as they are. ICE-detector is standalone (no geNomad output needed): it analyses only the largest contig per genome, via temporary copies that are deleted after the run. See README "Input genomes".
+- Input genome FASTA files (chromosome + plasmids) are only read, never changed: other tools in the larger pipeline (e.g. geNomad) need them as they are. ICE-detector is standalone (no geNomad output needed): it analyses all contigs, reading the input files directly, and drops regions that cover (almost) a whole contig (whole plasmids, `--max-contig-frac`). Contig names must be unique across genomes. See README "Input genomes".
 
 ## Environments
 

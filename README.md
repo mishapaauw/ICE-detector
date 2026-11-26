@@ -14,7 +14,7 @@ Approach (after Cury et al. 2017 and Ares-Arroyo et al. 2026; see [References](#
 
 1. **PPanGGOLiN** builds a pangenome from all genomes and predicts regions of
    genomic plasticity (RGPs), grouped into *spots* (insertion sites shared across genomes).
-2. Neighbouring RGPs on the same chromosome that are at most `--merge-gap` (3)
+2. Neighbouring RGPs on the same contig that are at most `--merge-gap` (3)
    genes apart are merged into one region: an element is often split into
    several RGPs by a gene that is persistent in the pangenome. RGPs are not
    merged across a tRNA/tmRNA gene, which usually marks the integration site of a
@@ -28,6 +28,14 @@ Approach (after Cury et al. 2017 and Ares-Arroyo et al. 2026; see [References](#
    and are then left outside the RGP. Extension stops at a tRNA/tmRNA and at genes
    of another region. All later steps (oriT, GC, DRs, tRNA, FASTA, final table)
    use the extended edges; `rgp_start`/`rgp_end` keep the PPanGGOLiN edges.
+   Region edges are then **cut back to a tRNA next to an integrase**: if a
+   tRNA/tmRNA lies inside a region, a tyrosine/serine integrase is among the 3
+   genes (`--trim-gap`) just inside it, and the part between the tRNA and the
+   region end holds no mobility gene, the region is trimmed to start (or end) at
+   the gene after the tRNA. The tRNA + integrase pair marks the integration site;
+   PPanGGOLiN sometimes lets an RGP run past it into flanking host genes that are
+   variable in the genome set (in the test set, adding one genome made an RGP run
+   15.6 kb past a tRNA-Arg).
    Each region with at least `--min-orfs` genes (counted after merging) is scored for:
    - a **conjugation system** (T4SS): MacSyFinder + CONJScan, chromosome models
    - a **relaxase** (MOB families, from the same CONJScan run)
@@ -67,8 +75,11 @@ Approach (after Cury et al. 2017 and Ares-Arroyo et al. 2026; see [References](#
    The `_noOriT` categories exist because the oriT profiles only cover known oriT
    families: many real ICEs and IMEs will have an oriT that is not detected.
 
-Only the chromosome is analysed: plasmids are out of scope (identify them
-separately, e.g. with geNomad). See [Input genomes](#input-genomes).
+All contigs are analysed, so elements on secondary chromosomes, megaplasmids or
+other contigs are found too. A region that covers (almost) a whole contig is a
+plasmid, not an integrated element, and is not reported; plasmids as such are
+out of scope (identify them separately, e.g. with geNomad). See
+[Input genomes](#input-genomes).
 
 ## Installation
 
@@ -105,6 +116,8 @@ python scripts/run_all.py data/test -o results/test --cpu 8
 | `--min-orfs` | 10 | keep only regions with at least this many genes (after merging) |
 | `--merge-gap` | 3 | merge neighbouring RGPs at most this many genes apart; 0 = no merging |
 | `--extend-gap` | 3 | extend region edges over a relaxase / conjugation / integrase gene at most this many genes outside the edge; 0 = off |
+| `--trim-gap` | 3 | cut a region back to an inner tRNA/tmRNA that has a Tyr/Ser integrase at most this many genes inside it; 0 = off |
+| `--max-contig-frac` | 0.9 | drop regions that cover at least this fraction of their contig (whole plasmids) |
 | `--min-evidence` | 2 | minimum evidence count (of 7) for `ice_candidates.tsv` |
 | `--orit-min-cov` | 0.7 | an oriT hit must cover this fraction of its HMM profile |
 | `--orit-max-evalue` | 0.01 | maximum E-value of an oriT hit |
@@ -119,28 +132,32 @@ python scripts/run_all.py data/test -o results/test --cpu 8
 
 ## Input genomes
 
-
-1. **Input FASTA files are only read**, never modified, renamed or moved.
-2. **Only the largest contig of each genome is analysed** (the chromosome, in a
-   complete assembly). All other contigs (plasmids, phage contigs, small
-   leftovers) are dropped, whatever their FASTA header says. If two contigs are
-   equally large, the first one in the file is kept.
-3. The largest contig is written to a **temporary copy**,
-   `<outdir>/tmp_chromosomes/<genome>.fasta`, which all steps use. The copies are
-   deleted when the run ends, also if it fails. Re-runs (e.g. with
-   `--skip-ppanggolin`) make them again, identically.
-4. `<outdir>/input_contigs.tsv` records for every genome the input file, the kept
-   contig and its length, the assembly length and the dropped contigs
-   (`name:length`).
-5. **Complete genomes only.** If the kept contig is less than 50% of the assembly
-   (likely a draft genome), a warning is written to `logs/make_fasta_list.log`;
-   the run continues, but most of that genome is then ignored.
-6. Genome name = file name without extension; the chromosome names must be unique
-   across genomes (plasmid names may repeat). Contigs are treated as circular
+1. **Input FASTA files are only read**, never modified, renamed, moved or copied.
+   All steps read them directly.
+2. **All contigs of each genome are analysed**: chromosomes, plasmids and any
+   other contigs. `<outdir>/input_contigs.tsv` lists every contig with its length,
+   its rank by size within the genome (1 = largest) and its fraction of the assembly.
+3. **Whole plasmids are not reported.** An ICE or IME is integrated into a host
+   replicon, so it has host DNA on both sides. A region that PPanGGOLiN marks as
+   the whole contig, or that covers at least `--max-contig-frac` (90%) of its
+   contig, is a plasmid (or another free replicon) and is dropped. Dropped regions
+   are listed in `regions/excluded_plasmid_regions.tsv`. A region *within* a
+   plasmid (an insertion in a plasmid backbone that is shared between genomes)
+   is still reported; `contig` and `contig_length` show where it lies.
+4. **Contig names must be unique across all genomes** (PPanGGOLiN needs this).
+   The run stops with a list of the duplicates otherwise. NCBI accessions are
+   always unique; for other assemblies (e.g. `contig_2` in several genomes),
+   rename the contigs in the input first, e.g. by prefixing the genome name.
+5. **Complete genomes work best.** Draft assemblies are accepted, but an element
+   can then be split over contigs; `contig_border` flags regions that touch a
+   contig end. A warning is written to `logs/make_fasta_list.log` when the
+   largest contig is less than 50% of the assembly.
+6. Genome name = file name without extension. Contigs are treated as circular
    unless `--linear` is given.
-
-`all_regions.tsv` and `genome_gc` describe
-chromosomes only, and DR uniqueness is counted on the chromosome only.
+7. GC is compared to the **largest contig** of the genome (the chromosome, in a
+   complete assembly; `genome_gc`, `gc_zscore`), because plasmids often have a
+   different GC content. DR uniqueness is counted over all contigs.
+8. MacSyFinder runs **per contig**, so a conjugation system never spans two contigs.
 
 ## Output (`<outdir>/final/`)
 
@@ -155,11 +172,12 @@ Key columns:
 
 | Column | Meaning |
 |---|---|
-| `genome`, `contig`, `start`, `end`, `length`, `n_orfs` | location of the region |
+| `genome`, `contig`, `contig_length`, `start`, `end`, `length`, `n_orfs` | location of the region |
 | `spot_id`, `spot_n_genomes` | PPanGGOLiN spot, and how many genomes have a region in it (spot labels change between runs; compare runs on `region_id`). Merged regions list all their spots (`spot_3;spot_7`) and give the largest genome count |
 | `rgp_ids`, `n_merged` | PPanGGOLiN RGPs merged into this region (`;`-joined, genomic order) and how many |
 | `rgp_start`, `rgp_end` | region edges as PPanGGOLiN made them (before merging/extension changed `start`/`end`) |
 | `extended_left`, `extended_right`, `extended_by` | genes added at each edge by extension, and the mobility genes that triggered it (e.g. `MOBQ`, `Tyr`, `T4SS`) |
+| `trimmed_left`, `trimmed_right` | genes removed at each edge by trimming to a tRNA next to an integrase |
 | `category` | `ICE`, `dICE`, `IME`, `iOriT`, `ICE_noOriT`, `dICE_noOriT`, `IME_noOriT`, `other`, `none` (see table above) |
 | `mobility_genes` | what was found, joined by `+`: `T4SS`, `dCONJ`, `MOB` (relaxase), `oriT`; e.g. `T4SS+MOB` = ICE without a detected oriT |
 | `evidence_count` | number of: `t4ss`, `relaxase`, `orit`, `integrase`, `trna`, `gc_atypical`, `dr` |
@@ -170,15 +188,14 @@ Key columns:
 | `integrase_types`, `n_integrases`, `integrase_end_dist` | `Tyr` / `Ser` recombinases in the region, how many, and bp from the closest one to a region end |
 | `dde_transposase` | DDE transposase (Pfam rve) in the region; information only, not evidence |
 | `trna_name`, `trna_end`, `trna_dist`, `trna_dr_overlap` | nearest tRNA/tmRNA (e.g. `tRNA-Gly(gcc)`), which end (`left`/`right`), distance in bp, and whether it overlaps a DR copy |
-| `region_gc`, `genome_gc`, `gc_diff`, `gc_zscore` | GC vs the whole genome |
+| `region_gc`, `genome_gc`, `gc_diff`, `gc_zscore` | GC vs the largest contig of the genome (host background) |
 | `flank_up_gc`, `flank_down_gc`, `flank_gc`, `gc_diff_flank` | GC vs the flanking DNA |
 
 Intermediate results are kept per step: `ppanggolin/`, `regions/` (per-region FASTA),
 `conjugation/`, `integrase/`, `orit/`, `gc/`, `dr/`, `trna/`, each with its own
 `versions.txt`. `trna/trnas.tsv` lists every predicted tRNA/tmRNA. Also in
 `<outdir>`: `input_contigs.tsv` (see [Input genomes](#input-genomes)) and
-`genomes.fasta.list` (the PPanGGOLiN input; it points to the temporary copies,
-which no longer exist after the run).
+`genomes.fasta.list` (the PPanGGOLiN input; it points to the input files).
 
 ## Tests
 
@@ -189,16 +206,20 @@ pytest -m slow   # full pipeline on data/test vs tests/expected/test_candidates.
 
 ## Limitations
 
-- Complete genomes only: per genome just the largest contig is analysed, so ICEs
-  on plasmids, secondary chromosomes or other contigs are not found, and draft
-  assemblies lose most of their sequence.
+- Whole plasmids are recognised only by region coverage (`--max-contig-frac`).
+  A plasmid that shares a few persistent genes with other genomes may form a
+  region that covers less than 90% of it, and is then reported like an
+  integrated element (check `contig` / `contig_length`). Conversely, an ICE that
+  makes up ≥ 90% of a small contig (e.g. a draft-assembly fragment) is dropped.
+- Draft assemblies: elements split over contigs are reported as separate,
+  partial regions.
 - Region boundaries come from PPanGGOLiN, refined only when a DR pair is found.
   Neighbouring RGPs are merged by gene distance only, so two separate elements
   that sit within `--merge-gap` genes of each other, with no tRNA between them,
   also end up in one region (check `rgp_ids`).
 - Edge extension can pull a conserved system into a small region: a 5-gene RGP
   next to the species-wide type-T T4SS becomes a 15-gene `other` (T4SS) region.
-  Check `extended_by` and `rgp_start`/`rgp_end` for such cases. RGPs that span the origin of a circular chromosome are not merged.
+  Check `extended_by` and `rgp_start`/`rgp_end` for such cases. RGPs that span the origin of a circular contig are not merged.
   Refinement using gene frequencies within the spot (as in Cury et al. 2017) is
   not implemented.
 - DRs: only exact repeats are found. A diverged or deleted attR copy (seen in one

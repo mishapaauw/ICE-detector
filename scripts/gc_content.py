@@ -1,12 +1,16 @@
 #!/usr/bin/env python
 """GC content of each region compared to its genome (milestone 2d).
 
+The host background is the largest contig of the genome (the chromosome, in a
+complete assembly): plasmids often differ in GC and would bias it, and a small
+contig has too few windows for a z-score.
+
 For each region:
   region_gc    GC fraction of the region (over A/C/G/T only)
-  genome_gc    GC fraction of the whole genome
+  genome_gc    GC fraction of the largest contig (host background)
   gc_diff      region_gc - genome_gc
   gc_zscore    z-score of region_gc against all same-length windows of the
-               same contig (step --step bp; windows wrap around circular contigs).
+               largest contig (step --step bp; windows wrap around circular contigs).
                Strongly negative/positive = atypical composition, as expected
                for recently acquired elements.
   flank_up_gc, flank_down_gc
@@ -91,9 +95,9 @@ def main():
     for genome in sorted({r["genome"] for r in regions}):
         contigs = {rec.id: str(rec.seq) for rec in SeqIO.parse(genomes[genome], "fasta")}
         cnt = {c: counts(s) for c, s in contigs.items()}
-        g_gc = sum(int(g.sum()) for g, _ in cnt.values())
-        g_at = sum(int(a.sum()) for _, a in cnt.values())
-        genome_gc = g_gc / g_at
+        host = max(contigs, key=lambda c: len(contigs[c]))  # first largest on ties
+        host_gc, host_acgt = cnt[host]
+        genome_gc = int(host_gc.sum()) / int(host_acgt.sum())
         for r in (r for r in regions if r["genome"] == genome):
             gc, acgt = cnt[r["contig"]]
             segs = parse_coordinates(r["coordinates"])
@@ -103,7 +107,7 @@ def main():
             up, down, both = flank_gc(gc, acgt, segs[0][0], segs[-1][1], args.flank,
                                       r["contig"] in circular)
             rnd = lambda x: round(x, 4) if x is not None else ""
-            win = window_gc(gc, acgt, int(r["length"]), args.step, r["contig"] in circular)
+            win = window_gc(host_gc, host_acgt, int(r["length"]), args.step, host in circular)
             sd = win.std()
             rows.append({
                 "region_id": r["region_id"],
@@ -118,7 +122,8 @@ def main():
             })
 
     write_tsv(out / "gc.tsv", rows)
-    write_versions(out / "versions.txt", numpy=np.__version__, window_step=args.step,
+    write_versions(out / "versions.txt", numpy=np.__version__, background="largest contig",
+                   window_step=args.step,
                    flank_bp=args.flank, seed="not applicable (deterministic)")
     print(f"GC computed for {len(rows)} regions -> {out / 'gc.tsv'}")
 

@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Detect conjugation systems and relaxases with MacSyFinder + CONJScan.
-# Runs on whole genomes (ordered replicons) so systems are not cut at region
-# borders; summarize_conjugation.py maps hits onto regions afterwards.
+# Runs on whole contigs (ordered replicons, one MacSyFinder run per contig) so
+# systems are not cut at region borders, and never span two contigs;
+# summarize_conjugation.py maps hits onto regions afterwards.
+# Output: <outdir>/macsyfinder/<genome>/<contig>/
 # Usage: detect_conjugation.sh <ppanggolin_dir> <outdir> [cpu] [models_dir] [topology]
 set -euo pipefail
 
@@ -36,12 +38,14 @@ python "$ROOT/scripts/make_proteins.py" --genes "$OUTDIR/proteins/all_genes.fna"
   --tables "$PPG/table" -o "$OUTDIR/proteins"
 rm "$OUTDIR/proteins/all_genes.fna"
 
-for faa in "$OUTDIR"/proteins/*.faa; do
-  genome=$(basename "$faa" .faa)
-  echo "MacSyFinder: $genome"
+rm -rf "$OUTDIR/macsyfinder"
+for faa in "$OUTDIR"/proteins/by_contig/*/*.faa; do
+  genome=$(basename "$(dirname "$faa")")
+  contig=$(basename "$faa" .faa)
+  echo "MacSyFinder: $genome $contig"
   macsyfinder --db-type ordered_replicon --replicon-topology "$TOPOLOGY" \
     --sequence-db "$faa" --models-dir "$MODELS_DIR" \
     --models CONJScan/Chromosome all \
-    -o "$OUTDIR/macsyfinder/$genome" -w "$CPU" --mute --force
+    -o "$OUTDIR/macsyfinder/$genome/$contig" -w "$CPU" --mute --force
 done
 echo "Conjugation detection finished: $OUTDIR"

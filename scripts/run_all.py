@@ -4,11 +4,11 @@
 Run inside the ICE-detector conda env:
     python scripts/run_all.py data/test -o results/test --cpu 8 --min-orfs 10
 
-Only the largest contig of each genome (the chromosome) is analysed; plasmids
-and other contigs are dropped. The input FASTA files are only read: temporary
-copies with just the largest contig are written to <outdir>/tmp_chromosomes/
-and deleted when the run ends (also when it fails). input_contigs.tsv records
-what was kept and dropped.
+All contigs of every genome are analysed; the input FASTA files are only read.
+Contig names must be unique across genomes. Regions that cover (almost) a whole
+contig (--max-contig-frac) are whole plasmids, not integrated elements, and are
+dropped (listed in regions/excluded_plasmid_regions.tsv). input_contigs.tsv
+lists every contig with its length.
 
 Steps (each writes its own subfolder with versions.txt):
     1. genomes.fasta.list  (make_fasta_list.py) + input_contigs.tsv
@@ -16,8 +16,9 @@ Steps (each writes its own subfolder with versions.txt):
     3. whole-genome searches, needed to define the regions:
        trna/ (predict_trnas.py), conjugation/ (detect_conjugation.sh: MacSyFinder),
        integrase/ (detect_integrase.sh: hmmsearch)
-    4. regions/             (extract_regions.py): RGPs merged and edges extended over
-                            mobility genes; every later step uses these regions
+    4. regions/             (extract_regions.py): RGPs merged, edges extended over
+                            mobility genes and cut back to a tRNA next to an integrase,
+                            whole-plasmid regions dropped; every later step uses these
     5. per-region evidence: conjugation/ (summarize_conjugation.py), integrase/
        (summarize_integrase.py), orit/ (detect_orit.sh + summarize_orit.py),
        gc/ (gc_content.py), dr/ (direct_repeats.py), trna/ (trna_proximity.py)
@@ -25,7 +26,6 @@ Steps (each writes its own subfolder with versions.txt):
 Reference data must be in db/ first (see db/README.md).
 """
 import argparse
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -55,6 +55,12 @@ def main():
     ap.add_argument("--extend-gap", type=int, default=3,
                     help="extend region edges over a relaxase, conjugation or integrase gene "
                          "at most this many genes outside the edge (default: 3; 0 = off)")
+    ap.add_argument("--trim-gap", type=int, default=3,
+                    help="cut a region back to an inner tRNA/tmRNA that has a Tyr/Ser integrase "
+                         "among this many genes on its inner side (default: 3; 0 = off)")
+    ap.add_argument("--max-contig-frac", type=float, default=0.9,
+                    help="drop regions covering at least this fraction of their contig "
+                         "(whole plasmids; default: 0.9)")
     ap.add_argument("--linear", action="store_true", help="treat contigs as linear")
     ap.add_argument("--skip-ppanggolin", action="store_true",
                     help="reuse an existing <outdir>/ppanggolin")
@@ -96,11 +102,7 @@ def main():
     logs = out / "logs"
     logs.mkdir(parents=True, exist_ok=True)
     fasta_list = out / "genomes.fasta.list"
-    chrom_dir = out / "tmp_chromosomes"
-    try:
-        run_steps(args, out, logs, fasta_list, chrom_dir)
-    finally:
-        shutil.rmtree(chrom_dir, ignore_errors=True)  # temporary chromosome copies
+    run_steps(args, out, logs, fasta_list)
 
     run([sys.executable, SCRIPTS / "build_table.py", "--results", out, "--gc-z", args.gc_z,
          "--min-evidence", args.min_evidence],
@@ -128,11 +130,11 @@ def preflight(args):
         sys.exit("[run_all] cannot start:\n  " + "\n  ".join(problems))
 
 
-def run_steps(args, out, logs, fasta_list, chrom_dir):
-    """Steps 1-5; they read the genomes through fasta_list (copies in chrom_dir)."""
+def run_steps(args, out, logs, fasta_list):
+    """Steps 1-5; they read the genomes through fasta_list."""
     py = sys.executable
     cmd = [py, SCRIPTS / "make_fasta_list.py", args.input_dir, "-o", fasta_list,
-           "--chromosome-dir", chrom_dir, "--report", out / "input_contigs.tsv"]
+           "--report", out / "input_contigs.tsv"]
     if args.linear:
         cmd.append("--linear")
     run(cmd, logs / "make_fasta_list.log")
@@ -158,7 +160,8 @@ def run_steps(args, out, logs, fasta_list, chrom_dir):
          "--fasta-list", fasta_list, "-o", out / "regions", "--min-orfs", args.min_orfs,
          "--merge-gap", args.merge_gap, "--trnas", out / "trna" / "trnas.tsv",
          "--macsyfinder", conj / "macsyfinder", "--integrase", integ / "hmmsearch",
-         "--extend-gap", args.extend_gap],
+         "--extend-gap", args.extend_gap, "--max-contig-frac", args.max_contig_frac,
+         "--trim-gap", args.trim_gap],
         logs / "extract_regions.log")
 
     run([py, SCRIPTS / "summarize_conjugation.py", "--regions", out / "regions" / "regions.tsv",
