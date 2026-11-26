@@ -18,7 +18,8 @@ import argparse
 from collections import defaultdict
 from pathlib import Path
 
-from common import find_region, read_tsv, region_segments, write_tsv
+from common import (append_upstream_versions, find_region, read_tsv, region_segments, write_tsv,
+                    write_versions)
 
 TBL_COLS = ["profile", "profile_acc", "contig", "contig_acc", "hmm_from", "hmm_to",
             "ali_from", "ali_to", "env_from", "env_to", "modlen", "strand",
@@ -110,6 +111,9 @@ def main():
         })
     write_tsv(out / "orit.tsv", rows)
 
+    write_versions(out / "versions.txt", max_evalue=args.max_evalue, min_profile_cov=args.min_cov,
+                   seed="not applicable (deterministic)")
+    append_upstream_versions(out / "versions.txt", Path(args.nhmmscan).parent)
     with open(out / "orit_filters.txt", "w") as fh:
         fh.write(f"max_evalue: {args.max_evalue}\nmin_profile_cov: {args.min_cov}\n")
 

@@ -23,7 +23,7 @@ import argparse
 from collections import defaultdict
 from pathlib import Path
 
-from common import read_tsv, write_tsv
+from common import append_upstream_versions, read_tsv, write_tsv, write_versions
 
 
 def gene_to_rgp(tables_dir):
@@ -127,6 +127,9 @@ def main():
 
     write_tsv(out / "conjugation_hits.tsv", hits, list(hits[0]) if hits else ["hit_id"])
     write_tsv(out / "conjugation.tsv", rows, list(rows[0]))
+    write_versions(out / "versions.txt", min_frac=args.min_frac,
+                   seed="not applicable (deterministic)")
+    append_upstream_versions(out / "versions.txt", Path(args.macsyfinder).parent)
 
     kept = {r["region_id"] for r in regions}
     n_sys = len({h["sys_id"] for h in hits})

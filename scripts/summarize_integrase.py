@@ -20,7 +20,7 @@ import argparse
 from collections import defaultdict
 from pathlib import Path
 
-from common import parse_coordinates, read_tsv, write_tsv
+from common import append_upstream_versions, parse_coordinates, read_tsv, write_tsv, write_versions
 
 # Pfam accession (without version) -> role
 ROLES = {"PF00589": "Tyr", "PF00239": "Ser", "PF07508": "Ser", "PF00665": "DDE"}
@@ -118,6 +118,9 @@ def main():
     write_tsv(out / "integrase_hits.tsv", sorted(hits, key=lambda h: (h["genome"], h["gene"])),
               HIT_FIELDS)
     write_tsv(out / "integrase.tsv", rows)
+    write_versions(out / "versions.txt", counted_as_integrase="Tyr, Ser (DDE reported only)",
+                   seed="not applicable (deterministic)")
+    append_upstream_versions(out / "versions.txt", Path(args.hmmsearch).parent)
 
     n = defaultdict(int)
     for h in hits:

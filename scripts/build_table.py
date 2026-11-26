@@ -90,7 +90,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--results", required=True,
-                    help="run folder containing ppanggolin/, regions/, conjugation/, integrase/, "
+                    help="mode folder (spots/ or markers/) containing regions/, conjugation/, integrase/, "
                          "orit/, gc/, dr/, trna/")
     ap.add_argument("-o", "--outdir", help="default: <results>/final")
     ap.add_argument("--ppanggolin", help="PPanGGOLiN folder (default: <results>/ppanggolin)")

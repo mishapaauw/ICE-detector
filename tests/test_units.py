@@ -650,3 +650,108 @@ def test_snap_out_does_not_cut_genes():
     genes = [{"start": "100", "stop": "900"}, {"start": "1000", "stop": "1900"}]
     assert fmr.snap_out(genes, 500, 1500) == (100, 1900)
     assert fmr.snap_out(genes, 950, 960) == (950, 960)
+
+
+# --- combine_modes ---------------------------------------------------------------------------
+
+import combine_modes
+
+
+def test_new_marker_candidates_50_percent_overlap_rule():
+    spot = pd.DataFrame([{"region_id": "S1", "contig": "c", "start": 1000, "end": 2000}])
+    mark = pd.DataFrame([
+        {"region_id": "M_same", "contig": "c", "start": 900, "end": 2100},    # 83% covered
+        {"region_id": "M_tandem", "contig": "c", "start": 1800, "end": 3000},  # 17% covered
+        {"region_id": "M_half", "contig": "c", "start": 1500, "end": 2501},    # 501/1002 = 50%
+        {"region_id": "M_other", "contig": "d", "start": 1000, "end": 2000},   # other contig
+    ])
+    new = combine_modes.new_marker_candidates(spot, mark, 0.5)
+    assert new["region_id"].tolist() == ["M_tandem", "M_other"]
+
+
+def test_compare_uses_dr_edges_and_largest_overlap():
+    spot = pd.DataFrame([
+        {"region_id": "S1", "genome": "g", "category": "ICE", "contig": "c", "start": 1000,
+         "end": 2000, "dr": True, "element_start": 990, "element_end": 2010},
+        {"region_id": "S2", "genome": "g", "category": "IME", "contig": "c", "start": 5000,
+         "end": 6000, "dr": False, "element_start": None, "element_end": None}])
+    marks = pd.DataFrame([
+        {"region_id": "M1", "contig": "c", "start": 990, "end": 2010,
+         "boundary_left": "dr", "boundary_right": "dr"},
+        {"region_id": "M0", "contig": "c", "start": 1900, "end": 2500,
+         "boundary_left": "gc", "boundary_right": "gc"}])
+    cmp_, edges = combine_modes.compare(spot, marks)
+    r = cmp_.set_index("spot_region")
+    assert r.loc["S1", "spot_edge"] == "dr" and r.loc["S1", "marker_region"] == "M1"
+    assert r.loc["S1", "diff_left"] == 0 and r.loc["S1", "diff_right"] == 0
+    assert pd.isna(r.loc["S2", "marker_region"]) and "S2" not in edges
+
+
+# --- marker mode end to end on a synthetic genome (no external tools) -------------------------
+# Host DNA (GC 0.65) with an inserted element (GC 0.50) at 20001..45000. Genes of 900 bp
+# every 1000 bp; the element carries a Tyr integrase (g21) and a MOBQ relaxase (g30), so
+# the core is g21..g30 = 21001..30900, well inside the true element.
+
+class MarkerArgs:
+    seed_gap, min_markers, max_extend = 30, 2, 250000
+    dr_min_len, dr_min_len_trna, dr_max_len, dr_max_copies = 20, 15, 500, 2
+    dr_inside, dr_integrase_dist = 1000, 5000
+    trim_gap, trna_dist = 3, 1000
+    gc_min_z, gc_bin, gc_delta, gc_xdrop = 1.0, 1000, 0.02, 0.1
+
+
+def synthetic_genome(att_left=None, att_right=None, element_gc=0.50):
+    seq = random_seq(20000, 11, .65) + random_seq(25000, 12, element_gc) + random_seq(35000, 13, .65)
+    if att_left:   # copy at 20001.. (left edge of the element)
+        seq = seq[:20000] + att_left + seq[20000 + len(att_left):]
+    if att_right:  # copy at 45001.. (just right of the element), same strand
+        seq = seq[:45000] + att_right + seq[45000 + len(att_right):]
+    genes = [{"gene": f"g{i}", "contig": "c", "start": str(1000 * i + 1),
+              "stop": str(1000 * i + 900), "strand": "+", "family": f"F{i}",
+              "partition": "persistent"} for i in range(80)]
+    return seq, genes
+
+
+MOBILITY = {"g21": {"Tyr"}, "g30": {"MOBQ"}}
+MARKER_TRNA = {"c": [{"start": "19950", "end": "20025"}]}   # overlaps the left att copy
+
+
+def run_marker(seq, genes, trnas=MARKER_TRNA, mobility=MOBILITY):
+    return fmr.candidates_for_genome("G", genes, {"c": seq}, {"c"}, mobility, {}, trnas,
+                                     MarkerArgs)
+
+
+def test_marker_mode_finds_element_edges_from_att_sites():
+    att = "GATTACAGGCTTAACCGTAG"
+    seq, genes = synthetic_genome(att, att)
+    [c] = run_marker(seq, genes)
+    assert (c["core_start"], c["core_end"]) == (21001, 30900)
+    assert (c["boundary_left"], c["boundary_right"]) == ("dr", "dr")
+    assert (c["start"], c["end"]) == (20001, 45020)            # outer edges of the att pair
+    assert c["marker_types"] == "integrase,relaxase" and not c["boundary_at_limit"]
+
+
+def test_marker_mode_without_att_uses_trna_and_gc():
+    seq, genes = synthetic_genome()                           # no att copies
+    [c] = run_marker(seq, genes)
+    assert c["boundary_left"] == "trna" and c["start"] == 20026   # just inside the tRNA
+    assert c["boundary_right"] == "gc"
+    assert abs(c["end"] - 45000) <= 2000                     # true element end
+    # the GC edge is snapped outward: no gene may be cut by it
+    assert not any(int(g["start"]) <= c["end"] < int(g["stop"]) for g in genes)
+    assert c["genes"][-1]["stop"] == str(c["end"]) or all(
+        int(g["start"]) > c["end"] for g in genes if int(g["stop"]) > c["end"])
+
+
+def test_marker_mode_falls_back_to_core_without_signals():
+    seq, genes = synthetic_genome(element_gc=0.65)            # host-like GC, no att, no tRNA
+    [c] = run_marker(seq, genes, trnas={})
+    assert (c["boundary_left"], c["boundary_right"]) == ("core", "core")
+    assert (c["start"], c["end"]) == (21001, 30900)
+
+
+def test_marker_mode_ignores_integrase_or_conjugation_genes_alone():
+    seq, genes = synthetic_genome()
+    assert run_marker(seq, genes, mobility={"g21": {"Tyr"}, "g25": {"Ser"}}) == []
+    assert run_marker(seq, genes, mobility={"g22": {"T4SS"}, "g23": {"T4SS"}}) == []
+    assert len(run_marker(seq, genes, mobility={"g30": {"MOBQ"}})) == 1   # relaxase alone

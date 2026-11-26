@@ -61,3 +61,13 @@ def write_versions(path, **settings):
                  f"python: {sys.version.split()[0]}\n")
         for k, v in settings.items():
             fh.write(f"{k}: {v}\n")
+
+
+def append_upstream_versions(path, tool_dir):
+    """Append tool_dir/versions.txt (the tool run a summary is based on) to path."""
+    from pathlib import Path
+    v = Path(tool_dir) / "versions.txt"
+    with open(path, "a") as fh:
+        fh.write(f"tool_output: {Path(tool_dir).resolve()}\n")
+        if v.exists():
+            fh.write(f"\n## tool versions ({v.name} of the tool output)\n{v.read_text()}")

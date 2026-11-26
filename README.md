@@ -111,9 +111,11 @@ species). See [Input genomes](#input-genomes).
 python scripts/run_all.py data/test -o results/test --cpu 8
 ```
 
+The final result is `results/test/combined/ice_candidates.tsv` (see [Output](#output)).
+
 | Option | Default | Meaning |
 |---|---|---|
-| `--mode` | `spots` | `spots`, `markers` or `both`; see [Marker mode](#marker-mode-conserved-elements) |
+| `--mode` | `both` | `spots`, `markers` or `both` (spots first, markers adds what spot mode cannot see); see [Marker mode](#marker-mode-conserved-elements) |
 | `--seed-gap` | 30 | markers: cluster mobility genes at most this many genes apart |
 | `--min-markers` | 2 | markers: minimum distinct marker types (conj, relaxase, integrase, oriT) |
 | `--max-extend` | 250000 | markers: maximum bp searched outward from each core edge |
@@ -138,8 +140,8 @@ python scripts/run_all.py data/test -o results/test --cpu 8
 
 Spot mode misses elements that are present in all (or nearly all) genomes of
 the set: PPanGGOLiN calls their genes persistent, so they form no RGP or spot.
-`--mode markers` (or `--mode both`) starts from the mobility genes instead
-(`scripts/find_marker_regions.py`):
+Marker mode (part of the default `--mode both`; alone with `--mode markers`)
+starts from the mobility genes instead (`scripts/find_marker_regions.py`):
 
 1. **Selection.** Mobility genes are collected per contig: conjugation-system
    genes (`conj`), relaxases, Tyr/Ser integrases and oriT hits (same filters as
@@ -166,16 +168,15 @@ the set: PPanGGOLiN calls their genes persistent, so they form no RGP or spot.
    - `core`: none of the above; low confidence, the element is likely larger.
    `boundary_at_limit` flags an edge that stopped at the 250 kb limit.
 3. All evidence steps and the final table are the same as in spot mode. Output
-   is in `<outdir>/markers/` with the same layout; extra columns: `core_start`,
+   is in `<outdir>/markers/`, with the same layout as `<outdir>/spots/`; extra columns: `core_start`,
    `core_end`, `marker_types`, `n_markers`, `boundary_left/right`,
    `boundary_at_limit`, `n_genomes_with_element` (genomes with a marker
    candidate sharing ≥ 50% of the core's gene families) and
    `spot_region_overlap` (spot-mode regions it overlaps; `--mode both`).
 
-`--mode both` also writes `final/mode_comparison.tsv` (each spot candidate with
-the overlapping marker region and the edge differences) and
-`final/combined_candidates.tsv` (all spot candidates plus marker candidates
-that overlap none, with a `mode` column).
+With the default `--mode both`, spot mode runs first and marker mode adds the
+elements it cannot see; `combined/` merges both (see [Output](#output)). Marker
+mode reuses all tool searches, so it adds well under a minute to a run.
 
 On the 7 test genomes, marker mode finds 14 of the 17 spot candidates. The 3
 others are conjugation systems without a relaxase (`other`, T4SS only). All 16
@@ -195,7 +196,7 @@ without a relaxase.
    replicon, so it has host DNA on both sides. A region that PPanGGOLiN marks as
    the whole contig, or that covers at least `--max-contig-frac` (90%) of its
    contig, is a plasmid (or another free replicon) and is dropped. Dropped regions
-   are listed in `regions/excluded_plasmid_regions.tsv`. A region *within* a
+   are listed in `<mode>/regions/excluded_plasmid_regions.tsv`. A region *within* a
    plasmid (an insertion in a plasmid backbone that is shared between genomes)
    is still reported; `contig` and `contig_length` show where it lies.
 4. **Contig names must be unique across all genomes** (PPanGGOLiN needs this).
@@ -213,16 +214,39 @@ without a relaxase.
    different GC content. DR uniqueness is counted over all contigs.
 8. MacSyFinder runs **per contig**, so a conjugation system never spans two contigs.
 
-## Output (`<outdir>/final/`)
+## Output
 
-- `ice_candidates.tsv`: regions with evidence count ≥ `--min-evidence` **and** at least one
-  mobility marker (T4SS, relaxase or oriT): ICE, dICE, IME and iOriT candidates, plus
-  `other` combinations
-- `all_regions.tsv`: every region with all evidence columns
-- `ice_fasta/`: genomic sequence of each candidate region
+**The final result is `<outdir>/combined/`:**
+
+- `ice_candidates.tsv`: every spot-mode candidate, plus the marker-mode
+  candidates that spot mode did not find (less than 50% of their length overlaps
+  spot candidates). Column `source` = `spots` / `markers`. Spot candidates that
+  marker mode also delineated carry its edges as a second opinion
+  (`marker_region`, `marker_start`, `marker_end`, `marker_boundary_left`,
+  `marker_boundary_right`); a large difference is worth a look.
+- `mode_comparison.tsv`: each spot candidate next to the overlapping marker region,
+  with the edge difference in bp (`diff_left`, `diff_right`)
+- `ice_fasta/`: genomic sequence of each candidate
 - `versions.txt`: tool versions, seeds and settings of every step
 
-Key columns:
+A candidate has evidence count ≥ `--min-evidence` **and** at least one mobility
+marker (T4SS, relaxase or oriT): ICE, dICE, IME and iOriT candidates, plus
+`other` combinations.
+
+Per mode, `<outdir>/spots/` and `<outdir>/markers/` have the same layout:
+`final/` (`ice_candidates.tsv`, `all_regions.tsv` = every region with all
+evidence columns, `ice_fasta/`), `regions/` (regions, their genes, per-region
+FASTA, `excluded_plasmid_regions.tsv`) and one folder per evidence step
+(`conjugation/`, `integrase/`, `orit/`, `gc/`, `dr/`, `trna/`), plus `logs/`.
+
+Shared by both modes, at the top of `<outdir>`: `ppanggolin/`, and the
+genome-wide searches `conjugation/` (proteins, MacSyFinder), `integrase/`
+(hmmsearch), `orit/` (nhmmscan) and `trna/` (`trnas.tsv`: every predicted
+tRNA/tmRNA), each with its own `versions.txt`; `input_contigs.tsv` (see
+[Input genomes](#input-genomes)) and `genomes.fasta.list` (the PPanGGOLiN
+input; it points to the input files).
+
+Key columns (all candidate tables):
 
 | Column | Meaning |
 |---|---|
@@ -244,19 +268,40 @@ Key columns:
 | `trna_name`, `trna_end`, `trna_dist`, `trna_dr_overlap` | nearest tRNA/tmRNA (e.g. `tRNA-Gly(gcc)`), which end (`left`/`right`), distance in bp, and whether it overlaps a DR copy |
 | `region_gc`, `genome_gc`, `gc_diff`, `gc_zscore` | GC vs the largest contig of the genome (host background) |
 | `flank_up_gc`, `flank_down_gc`, `flank_gc`, `gc_diff_flank` | GC vs the flanking DNA |
-
-Intermediate results are kept per step: `ppanggolin/`, `regions/` (per-region FASTA),
-`conjugation/`, `integrase/`, `orit/`, `gc/`, `dr/`, `trna/`, each with its own
-`versions.txt`. `trna/trnas.tsv` lists every predicted tRNA/tmRNA. Also in
-`<outdir>`: `input_contigs.tsv` (see [Input genomes](#input-genomes)) and
-`genomes.fasta.list` (the PPanGGOLiN input; it points to the input files).
+| `source` | (combined) `spots` or `markers` |
+| `core_start`, `core_end`, `marker_types`, `n_markers` | (markers) first to last mobility gene, and which types |
+| `boundary_left`, `boundary_right`, `boundary_at_limit` | (markers) how each edge was set: `dr`, `trna`, `gc`, `core`; edge stopped at `--max-extend` |
+| `n_genomes_with_element`, `spot_region_overlap` | (markers) genomes with this element; spot regions it overlaps |
 
 ## Tests
 
 ```bash
-pytest           # fast unit tests (< 1 s)
-pytest -m slow   # full pipeline on data/test vs tests/expected/test_candidates.tsv
+pytest           # fast unit tests (< 1 s), no external tools needed
+pytest -m slow   # full pipeline on data/test (~2 min), then 10 checks on that run
 ```
+
+- **Unit tests** (`tests/test_units.py`) cover each step on small inputs,
+  including marker mode on a synthetic genome where the true element edges are
+  known: edges from the att pair, from tRNA + GC when there is no att pair, the
+  core fallback, and the selection rule.
+- **Pipeline tests** (`tests/test_pipeline.py`) run the default pipeline once and check:
+  - spot and marker candidates against `tests/expected/test_candidates.tsv` and
+    `tests/expected/test_marker_candidates.tsv` (marker mode: including edges and
+    how they were set)
+  - input FASTA files unchanged (checksums); every contig listed with its true
+    length; the barcode05 plasmid in no region
+  - marker mode finds every spot candidate with a relaxase, and no T4SS-only one
+  - DR edges found independently by both modes agree to the bp
+  - `combined/` follows the 50% overlap rule
+  - every candidate FASTA equals the input genome cut at its coordinates
+  - every output folder has a `versions.txt`
+
+  Rule checks fail when they have nothing to check, so they cannot pass
+  vacuously. Each check was verified to fail on a run with a matching planted
+  defect.
+
+The expected files change only when results change on purpose; never edit them
+to make a test pass.
 
 ## Limitations
 

@@ -7,14 +7,16 @@ Run inside the ICE-detector conda env:
 All contigs of every genome are analysed; the input FASTA files are only read.
 Contig names must be unique across genomes. Regions that cover (almost) a whole
 contig (--max-contig-frac) are whole plasmids, not integrated elements, and are
-dropped (listed in regions/excluded_plasmid_regions.tsv). input_contigs.tsv
+dropped (listed in <mode>/regions/excluded_plasmid_regions.tsv). input_contigs.tsv
 lists every contig with its length.
 
---mode spots (default): candidates are PPanGGOLiN regions. --mode markers:
-candidates are clusters of mobility genes, delineated by DRs, tRNA + integrase
-or GC (find_marker_regions.py); finds elements conserved in all genomes, which
-form no spot. Output in <outdir>/markers/ (same layout). --mode both: both, plus
-final/mode_comparison.tsv and final/combined_candidates.tsv (compare_modes.py).
+Modes (--mode, default both):
+  spots    candidates are PPanGGOLiN regions of genomic plasticity  -> spots/
+  markers  candidates are clusters of mobility genes, delineated by DRs, tRNA +
+           integrase or GC (find_marker_regions.py); finds elements present in
+           all genomes, which form no spot                           -> markers/
+  both     spots first, then markers adds the elements spot mode cannot see
+The final result is always combined/ice_candidates.tsv (combine_modes.py).
 
 Steps (each writes its own subfolder with versions.txt):
     1. genomes.fasta.list  (make_fasta_list.py) + input_contigs.tsv
@@ -22,13 +24,14 @@ Steps (each writes its own subfolder with versions.txt):
     3. whole-genome searches, shared by both modes:
        trna/ (predict_trnas.py), conjugation/ (detect_conjugation.sh: MacSyFinder),
        integrase/ (detect_integrase.sh: hmmsearch), orit/ (detect_orit.sh: nhmmscan)
-    4. regions/             spots: extract_regions.py (RGPs merged, edges extended over
+    4. <mode>/regions/      spots: extract_regions.py (RGPs merged, edges extended over
                             mobility genes and cut back to a tRNA next to an integrase,
                             whole-plasmid regions dropped); markers: find_marker_regions.py
-    5. per-region evidence: conjugation/ (summarize_conjugation.py), integrase/
-       (summarize_integrase.py), orit/ (summarize_orit.py), gc/ (gc_content.py),
-       dr/ (direct_repeats.py), trna/ (trna_proximity.py)
-    6. final/               (build_table.py): ice_candidates.tsv, all_regions.tsv, ice_fasta/
+    5. per-region evidence, in <mode>/: conjugation/ (summarize_conjugation.py),
+       integrase/ (summarize_integrase.py), orit/ (summarize_orit.py), gc/
+       (gc_content.py), dr/ (direct_repeats.py), trna/ (trna_proximity.py)
+    6. <mode>/final/        (build_table.py): ice_candidates.tsv, all_regions.tsv, ice_fasta/
+    7. combined/            (combine_modes.py): the final candidate table
 Reference data must be in db/ first (see db/README.md).
 """
 import argparse
@@ -53,10 +56,10 @@ def main():
     ap.add_argument("input_dir", help="folder with one FASTA per genome")
     ap.add_argument("-o", "--outdir", required=True)
     ap.add_argument("--cpu", type=int, default=4)
-    ap.add_argument("--mode", choices=["spots", "markers", "both"], default="spots",
-                    help="spots: candidates from PPanGGOLiN spots (default); markers: from "
-                         "clusters of mobility genes, also finds elements conserved in all "
-                         "genomes (output in <outdir>/markers/); both: run both and compare")
+    ap.add_argument("--mode", choices=["spots", "markers", "both"], default="both",
+                    help="spots: candidates from PPanGGOLiN spots; markers: from clusters of "
+                         "mobility genes (also finds elements present in all genomes); "
+                         "both (default): spots, plus what markers adds")
     ap.add_argument("--seed-gap", type=int, default=30,
                     help="markers: cluster mobility genes at most this many genes apart "
                          "(default: 30)")
@@ -125,15 +128,18 @@ def main():
     py = sys.executable
 
     if args.mode in ("spots", "both"):
+        base = out / "spots"
+        slogs = base / "logs"
+        slogs.mkdir(parents=True, exist_ok=True)
         run([py, SCRIPTS / "extract_regions.py", "--ppanggolin", out / "ppanggolin",
-             "--fasta-list", fasta_list, "-o", out / "regions", "--min-orfs", args.min_orfs,
+             "--fasta-list", fasta_list, "-o", base / "regions", "--min-orfs", args.min_orfs,
              "--merge-gap", args.merge_gap, "--trnas", out / "trna" / "trnas.tsv",
              "--macsyfinder", out / "conjugation" / "macsyfinder",
              "--integrase", out / "integrase" / "hmmsearch",
              "--extend-gap", args.extend_gap, "--max-contig-frac", args.max_contig_frac,
              "--trim-gap", args.trim_gap],
-            logs / "extract_regions.log")
-        region_steps(args, out, out, logs, fasta_list)
+            slogs / "extract_regions.log")
+        region_steps(args, out, base, slogs, fasta_list)
 
     if args.mode in ("markers", "both"):
         base = out / "markers"
@@ -150,14 +156,14 @@ def main():
                "--trna-dist", args.trna_dist, "--min-orfs", args.min_orfs,
                "--max-contig-frac", args.max_contig_frac]
         if args.mode == "both":
-            cmd += ["--spot-regions", out / "regions" / "regions.tsv"]
+            cmd += ["--spot-regions", out / "spots" / "regions" / "regions.tsv"]
         run(cmd, mlogs / "find_marker_regions.log")
         region_steps(args, out, base, mlogs, fasta_list)
 
-    if args.mode == "both":
-        run([py, SCRIPTS / "compare_modes.py", "--results", out], logs / "compare_modes.log")
-        print((logs / "compare_modes.log").read_text().strip())
-    print(f"[run_all] done: {out}")
+    run([py, SCRIPTS / "combine_modes.py", "--results", out, "--modes", args.mode],
+        logs / "combine_modes.log")
+    print((logs / "combine_modes.log").read_text().strip())
+    print(f"[run_all] done. Final result: {out / 'combined' / 'ice_candidates.tsv'}")
 
 
 def preflight(args):
@@ -210,8 +216,7 @@ def whole_genome_steps(args, out, logs, fasta_list):
 def region_steps(args, out, base, logs, fasta_list):
     """Steps 5-6 on base/regions/: per-region evidence and the final table, in base/.
 
-    Whole-genome results are read from out/ (base == out in spot mode,
-    out/markers in marker mode).
+    Whole-genome results are read from out/; base is out/spots or out/markers.
     """
     py = sys.executable
     regions, genes = base / "regions" / "regions.tsv", base / "regions" / "region_genes.tsv"
