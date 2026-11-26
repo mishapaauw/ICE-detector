@@ -93,6 +93,7 @@ def main():
                     help="run folder containing ppanggolin/, regions/, conjugation/, integrase/, "
                          "orit/, gc/, dr/, trna/")
     ap.add_argument("-o", "--outdir", help="default: <results>/final")
+    ap.add_argument("--ppanggolin", help="PPanGGOLiN folder (default: <results>/ppanggolin)")
     ap.add_argument("--min-evidence", type=int, default=2,
                     help="min evidence_count for ice_candidates.tsv (default: 2)")
     ap.add_argument("--gc-z", type=float, default=2.0,
@@ -134,8 +135,8 @@ def main():
         df[col] = df[col].astype("Int64")
     df["category"] = df.apply(classify, axis=1)
     df["mobility_genes"] = df.apply(mobility_genes, axis=1)
-    counts = spot_genome_counts(res / "ppanggolin" / "spots.tsv",
-                                res / "ppanggolin" / "regions_of_genomic_plasticity.tsv")
+    ppg = Path(args.ppanggolin) if args.ppanggolin else res / "ppanggolin"
+    counts = spot_genome_counts(ppg / "spots.tsv", ppg / "regions_of_genomic_plasticity.tsv")
     df["spot_n_genomes"] = df["spot_id"].map(lambda s: region_spot_genomes(s, counts))
 
     cols = ["region_id", "genome", "contig", "contig_length", "start", "end", "length", "n_orfs",
@@ -151,6 +152,7 @@ def main():
             "dr_right_start", "dr_right_end", "dr_left_offset", "dr_right_offset",
             "coordinates", "contig_border", "rgp_ids", "n_merged", "rgp_start", "rgp_end",
             "extended_left", "extended_right", "extended_by", "trimmed_left", "trimmed_right"]
+    cols += [c for c in regions.columns if c not in cols]  # e.g. marker-mode columns
     df = df[cols].sort_values(
         ["category", "evidence_count", "genome", "start"],
         key=lambda s: s.map(CATEGORY_ORDER) if s.name == "category" else s,
@@ -173,6 +175,8 @@ def main():
         for step in ("ppanggolin", "regions", "conjugation", "integrase", "orit", "gc", "dr",
                      "trna"):
             v = res / step / "versions.txt"
+            if not v.exists():  # marker mode: tool versions live in the main run folder
+                v = ppg.parent / step / "versions.txt"
             if v.exists():
                 fh.write(f"\n## {step}\n{v.read_text()}")
         f = res / "orit" / "orit_filters.txt"

@@ -569,3 +569,84 @@ def test_load_hits_reads_per_contig_folders(tmp_path):
     hits = summarize_conjugation.load_hits(tmp_path, {"g_3": "R1"}, {})
     assert [(h["genome"], h["hit_id"], h["region_id"]) for h in hits] == [
         ("G", "g_1", ""), ("G", "g_3", "R1")]
+
+
+# --- find_marker_regions (marker mode) -------------------------------------------------
+
+import find_marker_regions as fmr
+
+
+def test_marker_types_and_cluster_rule():
+    assert fmr.marker_type({"MOBQ"}) == {"relaxase"}
+    assert fmr.marker_type({"T4SS", "Tyr"}) == {"conj", "integrase"}
+    assert fmr.marker_type({"dCONJ"}) == {"conj"}
+    markers = [(0, 1, 9, {"integrase"}), (31, 1, 9, {"relaxase"}),     # 30 genes between: joined
+               (63, 1, 9, {"conj"})]                                  # 31 between: new cluster
+    cl = fmr.cluster_markers(markers, 30)
+    assert [len(c) for c in cl] == [2, 1]
+    assert fmr.keep_cluster(cl[0], 2)                                 # relaxase + integrase
+    assert not fmr.keep_cluster(cl[1], 2)                             # conj only
+    assert fmr.keep_cluster([(5, 1, 9, {"relaxase"})], 2)             # relaxase alone is enough
+    assert not fmr.keep_cluster([(5, 1, 9, {"oriT"})], 2)
+    assert not fmr.keep_cluster([(0, 1, 9, {"integrase"}), (2, 1, 9, {"integrase"})], 1)
+    assert fmr.keep_cluster([(0, 1, 9, {"integrase"}), (1.5, 1, 9, {"oriT"})], 2)
+
+
+class Args:
+    dr_min_len, dr_min_len_trna, dr_max_len, dr_max_copies = 20, 15, 500, 2
+    dr_integrase_dist = 5000
+
+
+def random_seq(n, seed, gc=0.5):
+    rng = np.random.default_rng(seed)
+    p = [(1 - gc) / 2, gc / 2, gc / 2, (1 - gc) / 2]
+    return "".join(rng.choice(list("ACGT"), size=n, p=p))
+
+
+def test_find_dr_pair_needs_trna_or_integrase_support():
+    seq = random_seq(20000, 1)
+    att = "GATTACAGGCTTAACCGTAG"                    # 20 bp, placed left and right of a core
+    seq = seq[:3000] + att + seq[3020:15000] + att + seq[15020:]
+    left, right = (1, 6000), (12000, 20000)
+    # no tRNA and no integrase near either copy: rejected (chance-match risk)
+    assert fmr.find_dr_pair(seq, [seq], left, right, [], [], Args) is None
+    # integrase within 5 kb of the left copy: accepted, element = outer edges of the pair
+    dr = fmr.find_dr_pair(seq, [seq], left, right, [], [(4000, 5000)], Args)
+    assert (dr["dr_start"], dr["dr_end"]) == (3001, 15020) and dr["dr_near_integrase"]
+    # a 16 bp repeat only counts when a copy lies on a tRNA
+    short = seq[:3000] + att[:16] + "TTTT" + seq[3020:]
+    assert fmr.find_dr_pair(short, [short], left, right, [], [(4000, 5000)], Args) is None
+    dr = fmr.find_dr_pair(short, [short], left, right, [(2950, 3010)], [], Args)
+    assert dr["dr_length"] >= 16 and dr["dr_on_trna"]
+
+
+def test_trna_edge_next_to_core_integrase():
+    genes = [{"gene": f"g{i}", "start": str(1000 * i + 1), "stop": str(1000 * i + 900)}
+             for i in range(20)]
+    trnas = [(4920, 4990), (15905, 15980)]     # just left of g5, just right of g15
+    integ = {"g5"}
+    assert fmr.trna_edge(genes, 5, 15, "left", integ, trnas, 3, 1000) == 4991
+    assert fmr.trna_edge(genes, 5, 15, "right", integ, trnas, 3, 1000) is None   # no integrase
+    assert fmr.trna_edge(genes, 5, 15, "right", {"g15"}, trnas, 3, 1000) == 15904
+    # g14 is among the 3 outermost genes, but 1005 bp from the tRNA: beyond --trna-dist
+    assert fmr.trna_edge(genes, 5, 15, "right", {"g14"}, trnas, 3, 1000) is None
+    assert fmr.trna_edge(genes, 5, 15, "left", {"g9"}, trnas, 3, 1000) is None   # too far inside
+
+
+def test_gc_extension_stops_at_island_end_and_does_not_bridge():
+    # host GC 0.65; low-GC island (0.50) of 20 kb right of the core edge at 10000,
+    # then 30 kb host, then another low-GC island that must not be reached
+    seq = (random_seq(10000, 2, .65) + random_seq(20000, 3, .50) +
+           random_seq(30000, 4, .65) + random_seq(20000, 5, .50) + random_seq(20000, 6, .65))
+    gc, acgt = gc_content.counts(seq)
+    edge = fmr.gc_extension(gc, acgt, 10000, len(seq), +1, 0.65, -1, 1000, 0.02, 0.1)
+    assert abs(edge - 30000) <= 2000
+    # same island, scanning left from a core edge at 30000 must stop near 10000
+    edge = fmr.gc_extension(gc, acgt, 30001, 1, -1, 0.65, -1, 1000, 0.02, 0.1)
+    assert abs(edge - 10001) <= 2000
+
+
+def test_snap_out_does_not_cut_genes():
+    genes = [{"start": "100", "stop": "900"}, {"start": "1000", "stop": "1900"}]
+    assert fmr.snap_out(genes, 500, 1500) == (100, 1900)
+    assert fmr.snap_out(genes, 950, 960) == (950, 960)

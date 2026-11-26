@@ -10,18 +10,24 @@ contig (--max-contig-frac) are whole plasmids, not integrated elements, and are
 dropped (listed in regions/excluded_plasmid_regions.tsv). input_contigs.tsv
 lists every contig with its length.
 
+--mode spots (default): candidates are PPanGGOLiN regions. --mode markers:
+candidates are clusters of mobility genes, delineated by DRs, tRNA + integrase
+or GC (find_marker_regions.py); finds elements conserved in all genomes, which
+form no spot. Output in <outdir>/markers/ (same layout). --mode both: both, plus
+final/mode_comparison.tsv and final/combined_candidates.tsv (compare_modes.py).
+
 Steps (each writes its own subfolder with versions.txt):
     1. genomes.fasta.list  (make_fasta_list.py) + input_contigs.tsv
     2. ppanggolin/          (run_ppanggolin.sh)
-    3. whole-genome searches, needed to define the regions:
+    3. whole-genome searches, shared by both modes:
        trna/ (predict_trnas.py), conjugation/ (detect_conjugation.sh: MacSyFinder),
-       integrase/ (detect_integrase.sh: hmmsearch)
-    4. regions/             (extract_regions.py): RGPs merged, edges extended over
+       integrase/ (detect_integrase.sh: hmmsearch), orit/ (detect_orit.sh: nhmmscan)
+    4. regions/             spots: extract_regions.py (RGPs merged, edges extended over
                             mobility genes and cut back to a tRNA next to an integrase,
-                            whole-plasmid regions dropped; every later step uses these
+                            whole-plasmid regions dropped); markers: find_marker_regions.py
     5. per-region evidence: conjugation/ (summarize_conjugation.py), integrase/
-       (summarize_integrase.py), orit/ (detect_orit.sh + summarize_orit.py),
-       gc/ (gc_content.py), dr/ (direct_repeats.py), trna/ (trna_proximity.py)
+       (summarize_integrase.py), orit/ (summarize_orit.py), gc/ (gc_content.py),
+       dr/ (direct_repeats.py), trna/ (trna_proximity.py)
     6. final/               (build_table.py): ice_candidates.tsv, all_regions.tsv, ice_fasta/
 Reference data must be in db/ first (see db/README.md).
 """
@@ -47,6 +53,19 @@ def main():
     ap.add_argument("input_dir", help="folder with one FASTA per genome")
     ap.add_argument("-o", "--outdir", required=True)
     ap.add_argument("--cpu", type=int, default=4)
+    ap.add_argument("--mode", choices=["spots", "markers", "both"], default="spots",
+                    help="spots: candidates from PPanGGOLiN spots (default); markers: from "
+                         "clusters of mobility genes, also finds elements conserved in all "
+                         "genomes (output in <outdir>/markers/); both: run both and compare")
+    ap.add_argument("--seed-gap", type=int, default=30,
+                    help="markers: cluster mobility genes at most this many genes apart "
+                         "(default: 30)")
+    ap.add_argument("--min-markers", type=int, default=2,
+                    help="markers: min distinct marker types (conj, relaxase, integrase, oriT) "
+                         "per candidate (default: 2)")
+    ap.add_argument("--max-extend", type=int, default=250000,
+                    help="markers: max bp searched outward from each core edge "
+                         "(default: 250000)")
     ap.add_argument("--min-orfs", type=int, default=10,
                     help="keep regions with at least this many genes (default: 10)")
     ap.add_argument("--merge-gap", type=int, default=3,
@@ -102,14 +121,43 @@ def main():
     logs = out / "logs"
     logs.mkdir(parents=True, exist_ok=True)
     fasta_list = out / "genomes.fasta.list"
-    run_steps(args, out, logs, fasta_list)
+    whole_genome_steps(args, out, logs, fasta_list)
+    py = sys.executable
 
-    run([sys.executable, SCRIPTS / "build_table.py", "--results", out, "--gc-z", args.gc_z,
-         "--min-evidence", args.min_evidence],
-        logs / "build_table.log")
+    if args.mode in ("spots", "both"):
+        run([py, SCRIPTS / "extract_regions.py", "--ppanggolin", out / "ppanggolin",
+             "--fasta-list", fasta_list, "-o", out / "regions", "--min-orfs", args.min_orfs,
+             "--merge-gap", args.merge_gap, "--trnas", out / "trna" / "trnas.tsv",
+             "--macsyfinder", out / "conjugation" / "macsyfinder",
+             "--integrase", out / "integrase" / "hmmsearch",
+             "--extend-gap", args.extend_gap, "--max-contig-frac", args.max_contig_frac,
+             "--trim-gap", args.trim_gap],
+            logs / "extract_regions.log")
+        region_steps(args, out, out, logs, fasta_list)
 
-    print((logs / "build_table.log").read_text().strip())
-    print(f"[run_all] done: {out}/final/ice_candidates.tsv")
+    if args.mode in ("markers", "both"):
+        base = out / "markers"
+        mlogs = base / "logs"
+        mlogs.mkdir(parents=True, exist_ok=True)
+        cmd = [py, SCRIPTS / "find_marker_regions.py", "--ppanggolin", out / "ppanggolin",
+               "--fasta-list", fasta_list, "--macsyfinder", out / "conjugation" / "macsyfinder",
+               "--integrase", out / "integrase" / "hmmsearch",
+               "--nhmmscan", out / "orit" / "nhmmscan", "--orit-hmm", args.orit_hmm,
+               "--orit-max-evalue", args.orit_max_evalue, "--orit-min-cov", args.orit_min_cov,
+               "--trnas", out / "trna" / "trnas.tsv", "-o", base / "regions",
+               "--seed-gap", args.seed_gap, "--min-markers", args.min_markers,
+               "--max-extend", args.max_extend, "--trim-gap", args.trim_gap,
+               "--trna-dist", args.trna_dist, "--min-orfs", args.min_orfs,
+               "--max-contig-frac", args.max_contig_frac]
+        if args.mode == "both":
+            cmd += ["--spot-regions", out / "regions" / "regions.tsv"]
+        run(cmd, mlogs / "find_marker_regions.log")
+        region_steps(args, out, base, mlogs, fasta_list)
+
+    if args.mode == "both":
+        run([py, SCRIPTS / "compare_modes.py", "--results", out], logs / "compare_modes.log")
+        print((logs / "compare_modes.log").read_text().strip())
+    print(f"[run_all] done: {out}")
 
 
 def preflight(args):
@@ -120,7 +168,7 @@ def preflight(args):
     if not args.skip_macsyfinder and not (Path(args.models_dir) / "CONJScan").is_dir():
         problems.append(f"CONJScan models not found in {args.models_dir} "
                         "(msf_data install CONJScan==2.1.0 -t db/macsy_models)")
-    if not args.skip_nhmmscan and not Path(args.orit_hmm).is_file():
+    if not Path(args.orit_hmm).is_file():
         problems.append(f"oriT HMMs not found: {args.orit_hmm} "
                         "(python scripts/download_orit_hmms.py -o db/orit)")
     if not args.skip_hmmsearch and not Path(args.integrase_hmm).is_file():
@@ -130,8 +178,8 @@ def preflight(args):
         sys.exit("[run_all] cannot start:\n  " + "\n  ".join(problems))
 
 
-def run_steps(args, out, logs, fasta_list):
-    """Steps 1-5; they read the genomes through fasta_list."""
+def whole_genome_steps(args, out, logs, fasta_list):
+    """Steps 1-3: fasta list, PPanGGOLiN, and the genome-wide searches both modes use."""
     py = sys.executable
     cmd = [py, SCRIPTS / "make_fasta_list.py", args.input_dir, "-o", fasta_list,
            "--report", out / "input_contigs.tsv"]
@@ -151,49 +199,46 @@ def run_steps(args, out, logs, fasta_list):
         run(["bash", SCRIPTS / "detect_conjugation.sh", out / "ppanggolin", conj, args.cpu,
              args.models_dir, "linear" if args.linear else "circular"],
             logs / "detect_conjugation.log")
-    integ = out / "integrase"
     if not args.skip_hmmsearch:
-        run(["bash", SCRIPTS / "detect_integrase.sh", conj / "proteins", integ, args.cpu,
-             args.integrase_hmm], logs / "detect_integrase.log")
-
-    run([py, SCRIPTS / "extract_regions.py", "--ppanggolin", out / "ppanggolin",
-         "--fasta-list", fasta_list, "-o", out / "regions", "--min-orfs", args.min_orfs,
-         "--merge-gap", args.merge_gap, "--trnas", out / "trna" / "trnas.tsv",
-         "--macsyfinder", conj / "macsyfinder", "--integrase", integ / "hmmsearch",
-         "--extend-gap", args.extend_gap, "--max-contig-frac", args.max_contig_frac,
-         "--trim-gap", args.trim_gap],
-        logs / "extract_regions.log")
-
-    run([py, SCRIPTS / "summarize_conjugation.py", "--regions", out / "regions" / "regions.tsv",
-         "--region-genes", out / "regions" / "region_genes.tsv",
-         "--tables", out / "ppanggolin" / "table", "--macsyfinder", conj / "macsyfinder",
-         "-o", conj], logs / "summarize_conjugation.log")
-
-    run([py, SCRIPTS / "summarize_integrase.py", "--regions", out / "regions" / "regions.tsv",
-         "--region-genes", out / "regions" / "region_genes.tsv",
-         "--hmmsearch", integ / "hmmsearch", "-o", integ], logs / "summarize_integrase.log")
-
-    orit = out / "orit"
+        run(["bash", SCRIPTS / "detect_integrase.sh", conj / "proteins", out / "integrase",
+             args.cpu, args.integrase_hmm], logs / "detect_integrase.log")
     if not args.skip_nhmmscan:
-        run(["bash", SCRIPTS / "detect_orit.sh", fasta_list, orit, args.cpu, args.orit_hmm],
-            logs / "detect_orit.log")
-    run([py, SCRIPTS / "summarize_orit.py", "--regions", out / "regions" / "regions.tsv",
-         "--nhmmscan", orit / "nhmmscan", "--hmm", args.orit_hmm, "-o", orit,
+        run(["bash", SCRIPTS / "detect_orit.sh", fasta_list, out / "orit", args.cpu,
+             args.orit_hmm], logs / "detect_orit.log")
+
+
+def region_steps(args, out, base, logs, fasta_list):
+    """Steps 5-6 on base/regions/: per-region evidence and the final table, in base/.
+
+    Whole-genome results are read from out/ (base == out in spot mode,
+    out/markers in marker mode).
+    """
+    py = sys.executable
+    regions, genes = base / "regions" / "regions.tsv", base / "regions" / "region_genes.tsv"
+    run([py, SCRIPTS / "summarize_conjugation.py", "--regions", regions, "--region-genes", genes,
+         "--tables", out / "ppanggolin" / "table",
+         "--macsyfinder", out / "conjugation" / "macsyfinder", "-o", base / "conjugation"],
+        logs / "summarize_conjugation.log")
+    run([py, SCRIPTS / "summarize_integrase.py", "--regions", regions, "--region-genes", genes,
+         "--hmmsearch", out / "integrase" / "hmmsearch", "-o", base / "integrase"],
+        logs / "summarize_integrase.log")
+    run([py, SCRIPTS / "summarize_orit.py", "--regions", regions,
+         "--nhmmscan", out / "orit" / "nhmmscan", "--hmm", args.orit_hmm, "-o", base / "orit",
          "--min-cov", args.orit_min_cov, "--max-evalue", args.orit_max_evalue],
         logs / "summarize_orit.log")
-
-    run([py, SCRIPTS / "gc_content.py", "--regions", out / "regions" / "regions.tsv",
-         "--fasta-list", fasta_list, "-o", out / "gc", "--flank", args.gc_flank],
-        logs / "gc_content.log")
-
-    run([py, SCRIPTS / "direct_repeats.py", "--regions", out / "regions" / "regions.tsv",
-         "--fasta-list", fasta_list, "-o", out / "dr", "--outside", args.dr_outside,
-         "--inside", args.dr_inside, "--min-len", args.dr_min_len,
-         "--max-copies", args.dr_max_copies], logs / "direct_repeats.log")
-
-    run([py, SCRIPTS / "trna_proximity.py", "--regions", out / "regions" / "regions.tsv",
-         "--trnas", out / "trna" / "trnas.tsv", "--dr", out / "dr" / "dr.tsv", "-o", out / "trna",
-         "--dist", args.trna_dist], logs / "trna_proximity.log")
+    run([py, SCRIPTS / "gc_content.py", "--regions", regions, "--fasta-list", fasta_list,
+         "-o", base / "gc", "--flank", args.gc_flank], logs / "gc_content.log")
+    run([py, SCRIPTS / "direct_repeats.py", "--regions", regions, "--fasta-list", fasta_list,
+         "-o", base / "dr", "--outside", args.dr_outside, "--inside", args.dr_inside,
+         "--min-len", args.dr_min_len, "--max-copies", args.dr_max_copies],
+        logs / "direct_repeats.log")
+    run([py, SCRIPTS / "trna_proximity.py", "--regions", regions,
+         "--trnas", out / "trna" / "trnas.tsv", "--dr", base / "dr" / "dr.tsv",
+         "-o", base / "trna", "--dist", args.trna_dist], logs / "trna_proximity.log")
+    run([py, SCRIPTS / "build_table.py", "--results", base,
+         "--ppanggolin", out / "ppanggolin", "--gc-z", args.gc_z,
+         "--min-evidence", args.min_evidence], logs / "build_table.log")
+    print((logs / "build_table.log").read_text().strip())
 
 
 if __name__ == "__main__":

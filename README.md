@@ -113,6 +113,10 @@ python scripts/run_all.py data/test -o results/test --cpu 8
 
 | Option | Default | Meaning |
 |---|---|---|
+| `--mode` | `spots` | `spots`, `markers` or `both`; see [Marker mode](#marker-mode-conserved-elements) |
+| `--seed-gap` | 30 | markers: cluster mobility genes at most this many genes apart |
+| `--min-markers` | 2 | markers: minimum distinct marker types (conj, relaxase, integrase, oriT) |
+| `--max-extend` | 250000 | markers: maximum bp searched outward from each core edge |
 | `--min-orfs` | 10 | keep only regions with at least this many genes (after merging) |
 | `--merge-gap` | 3 | merge neighbouring RGPs at most this many genes apart; 0 = no merging |
 | `--extend-gap` | 3 | extend region edges over a relaxase / conjugation / integrase gene at most this many genes outside the edge; 0 = off |
@@ -129,6 +133,56 @@ python scripts/run_all.py data/test -o results/test --cpu 8
 | `--trna-dist` | 1000 | bp between a tRNA/tmRNA and a region end |
 | `--linear` | off | treat contigs as linear (default: circular) |
 | `--skip-ppanggolin`, `--skip-macsyfinder`, `--skip-nhmmscan`, `--skip-hmmsearch` | off | reuse earlier tool output (e.g. to change only the filters) |
+
+## Marker mode (conserved elements)
+
+Spot mode misses elements that are present in all (or nearly all) genomes of
+the set: PPanGGOLiN calls their genes persistent, so they form no RGP or spot.
+`--mode markers` (or `--mode both`) starts from the mobility genes instead
+(`scripts/find_marker_regions.py`):
+
+1. **Selection.** Mobility genes are collected per contig: conjugation-system
+   genes (`conj`), relaxases, Tyr/Ser integrases and oriT hits (same filters as
+   spot mode). Genes at most `--seed-gap` (30) genes apart are clustered. A
+   cluster is kept if it has a relaxase (enough on its own: phages do not carry
+   MOB relaxases), or at least `--min-markers` (2) different types including a
+   conjugation gene or an oriT. Conjugation genes alone can be a secretion
+   system (e.g. a VirB-type T4SS), and clusters of integrases only are mostly
+   prophages. The **core** runs from the first to the last
+   mobility gene: the smallest the element can be.
+2. **Delineation**, outward from the core, at most `--max-extend` (250 kb) per
+   side and never into a neighbouring candidate. Each edge records its method
+   (`boundary_left`, `boundary_right`):
+   - `dr`: a direct-repeat pair (attL/attR) around the core, unique in the
+     genome, ≥ 20 bp (≥ 15 bp if a copy lies on a tRNA) and ≤ 500 bp. A copy
+     must lie on a tRNA or within 5 kb of an integrase in the core: in 250 kb
+     windows, unsupported pairs were chance or paralog matches. Sets both edges.
+   - `trna`: a Tyr/Ser integrase at a core edge with a tRNA/tmRNA at most
+     `--trna-dist` (1 kb) beyond it; the edge is the tRNA end.
+   - `gc`: if the core's GC differs from the host (|z| ≥ 1), the edge moves out
+     in 1 kb bins while the GC keeps deviating in the same direction
+     (maximum-scoring extension with an X-drop stop, so it does not jump over
+     host DNA to the next island).
+   - `core`: none of the above; low confidence, the element is likely larger.
+   `boundary_at_limit` flags an edge that stopped at the 250 kb limit.
+3. All evidence steps and the final table are the same as in spot mode. Output
+   is in `<outdir>/markers/` with the same layout; extra columns: `core_start`,
+   `core_end`, `marker_types`, `n_markers`, `boundary_left/right`,
+   `boundary_at_limit`, `n_genomes_with_element` (genomes with a marker
+   candidate sharing ≥ 50% of the core's gene families) and
+   `spot_region_overlap` (spot-mode regions it overlaps; `--mode both`).
+
+`--mode both` also writes `final/mode_comparison.tsv` (each spot candidate with
+the overlapping marker region and the edge differences) and
+`final/combined_candidates.tsv` (all spot candidates plus marker candidates
+that overlap none, with a `mode` column).
+
+On the 7 test genomes, marker mode finds 14 of the 17 spot candidates. The 3
+others are conjugation systems without a relaxase (`other`, T4SS only). All 16
+DR edges match spot mode exactly, tRNA edges are within 240 bp and GC edges
+within 4.5 kb. It finds no additional
+elements: the only conserved conjugation system in the set is a type-T T4SS
+without a relaxase.
 
 ## Input genomes
 
@@ -217,6 +271,10 @@ pytest -m slow   # full pipeline on data/test vs tests/expected/test_candidates.
   Neighbouring RGPs are merged by gene distance only, so two separate elements
   that sit within `--merge-gap` genes of each other, with no tRNA between them,
   also end up in one region (check `rgp_ids`).
+- Marker mode does not report conjugation systems without a relaxase, and
+  without a relaxase it needs two marker types (see above); spot mode still
+  reports such regions. A relaxase-only core is one gene: unless a
+  tRNA-supported DR pair or GC extends it, it falls under `--min-orfs`. Clusters are not joined across the origin of a circular contig.
 - Edge extension can pull a conserved system into a small region: a 5-gene RGP
   next to the species-wide type-T T4SS becomes a 15-gene `other` (T4SS) region.
   Check `extended_by` and `rgp_start`/`rgp_end` for such cases. RGPs that span the origin of a circular contig are not merged.
