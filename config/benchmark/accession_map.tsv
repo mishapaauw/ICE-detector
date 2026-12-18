@@ -1,0 +1,8 @@
+# RefSeq sequence accessions used by ICEberg -> the GenBank contig of the same replicon in
+# the downloaded GCA assembly. Only needed for multi-contig assemblies; single-contig
+# assemblies are resolved automatically. Inferred from replicon length (the element's
+# coordinates fit only this contig) and checked against the NCBI record title.
+# See data/benchmark/DATA_NOTES.md ("Locating an element in its FASTA").
+host_accession	assembly	contig	organism	note
+NC_014923.1	GCA_000185905.1	CP002447.1	Mesorhizobium ciceri biovar biserrulae WSM1271	chromosome 6264489 bp; only other contig CP002448.1 (425539 bp, plasmid) is shorter than the element coordinates
+NC_003888.3	GCA_000203835.1	AL645882.2	Streptomyces coelicolor A3(2)	chromosome 8667507 bp; AL589148.1 (356023) and AL645771.1 (31317) are plasmids

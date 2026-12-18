@@ -280,6 +280,9 @@ pytest           # fast unit tests (< 1 s), no external tools needed
 pytest -m slow   # full pipeline on data/test (~2 min), then 10 checks on that run
 ```
 
+- **Benchmark tests** (`tests/test_benchmark.py`) cover the scoring rules of
+  `scripts/benchmark/` on synthetic coordinates (hit rule, split/merged diagnosis, contig
+  resolution); no genomes needed. See `docs/benchmark.md`.
 - **Unit tests** (`tests/test_units.py`) cover each step on small inputs,
   including marker mode on a synthetic genome where the true element edges are
   known: edges from the att pair, from tRNA + GC when there is no att pair, the
@@ -303,6 +306,21 @@ pytest -m slow   # full pipeline on data/test (~2 min), then 10 checks on that r
 The expected files change only when results change on purpose; never edit them
 to make a test pass.
 
+## Benchmark
+
+`docs/benchmark.md` describes the benchmark against 73 experimentally validated ICEs/IMEs
+from ICEberg 3.0 (`data/benchmark/`, not in git): one ICE-detector run per species group,
+scored on reciprocal overlap with the published coordinates and on how far the boundaries
+differ. Sensitivity and boundary accuracy only -- the comparator genomes are not verified
+negatives, so no precision is computed.
+
+```bash
+python scripts/benchmark/make_ground_truth.py
+python scripts/benchmark/make_groups.py
+python scripts/benchmark/run_species.py 1423_Bacillus_subtilis --cpu 8
+python scripts/benchmark/score_species.py 1423_Bacillus_subtilis
+```
+
 ## Limitations
 
 - Whole plasmids are recognised only by region coverage (`--max-contig-frac`).
@@ -316,6 +334,16 @@ to make a test pass.
   Neighbouring RGPs are merged by gene distance only, so two separate elements
   that sit within `--merge-gap` genes of each other, with no tRNA between them,
   also end up in one region (check `rgp_ids`).
+- **Tandem elements are not split (to do).** Where several ICEs sit next to each
+  other, they are reported as one region. In the benchmark, the three tandem ICEs
+  of *Bordetella petrii* (ICE-GI1/GI2/GI3, 1,083,989–1,595,651, GI2 and GI3 abutting
+  within 18 bp) all land in a single 569 kb RGP: each element is fully contained,
+  so the sequence is recovered, but not one boundary is right. Marker mode
+  delineates two of the three well, yet `combine_modes.py` drops those regions
+  because they overlap the spot candidate by more than 50%, so the coarse call is
+  what gets reported. Splitting tandem elements — and letting a better-delineated
+  marker region win over a much larger spot region — is the main open problem.
+  See `docs/benchmark.md`.
 - Marker mode does not report conjugation systems without a relaxase, and
   without a relaxase it needs two marker types (see above); spot mode still
   reports such regions. A relaxase-only core is one gene: unless a
@@ -363,11 +391,13 @@ to make a test pass.
 ## Layout
 
 ```
-config/       PPanGGOLiN parameters (seed)
+config/       PPanGGOLiN parameters (seed), benchmark accession map
 data/test/    test genomes (read-only)
+data/benchmark/  ICEberg 3.0 ground truth + its genomes (not in git; docs/benchmark.md)
 db/           downloaded models (gitignored except README.md)
 envs/         full export of the tested conda env
 scripts/      pipeline steps + run_all.py (shared helpers in common.py)
+scripts/benchmark/  ICEberg benchmark (docs/benchmark.md)
 tests/        pytest tests and expected outputs
 results/      outputs (gitignored)
 ```
