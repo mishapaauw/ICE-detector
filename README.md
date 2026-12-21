@@ -314,6 +314,19 @@ scored on reciprocal overlap with the published coordinates and on how far the b
 differ. Sensitivity and boundary accuracy only -- the comparator genomes are not verified
 negatives, so no precision is computed.
 
+Result over 47 species groups (64 scored elements, 59 min):
+
+| | |
+|---|---|
+| Reciprocal hit (>= 50% both ways) | **41/64 (64%)** |
+| Found at all (>= 10% or >= 1 kb overlap) | 56/64 (88%) |
+| Median \|Δstart\| / \|Δend\| of hits | **310 bp / 379 bp** |
+| Best by element size | 20-100 kb: 27/32 (84%); < 20 kb: 2/9 |
+| Best boundary signal | both edges from a direct repeat: 6/7, median jaccard 1.00 |
+
+Boundary errors (merged, split, truncated: 12) outnumber detection failures (5). The
+known weaknesses are listed in [Limitations](#limitations) and analysed in `docs/benchmark.md`.
+
 ```bash
 python scripts/benchmark/make_ground_truth.py
 python scripts/benchmark/make_groups.py
@@ -334,6 +347,18 @@ python scripts/benchmark/score_species.py 1423_Bacillus_subtilis
   Neighbouring RGPs are merged by gene distance only, so two separate elements
   that sit within `--merge-gap` genes of each other, with no tRNA between them,
   also end up in one region (check `rgp_ids`).
+- **AICEs are not detected (to do).** Actinomycete ICEs transfer double-stranded DNA with
+  an FtsK/SpoIIIE translocase (TraB) instead of a T4SS + relaxase, so none of the three
+  mobility markers can fire. In the benchmark, pSE211 was delineated at jaccard 0.97 and then
+  dropped for having no mobility marker, and SLP1 was not delineated at all. A TraB/FtsK HMM
+  as a fourth mobility marker would cover both.
+- **The mobility filter loses well-delineated elements.** Five benchmark elements were
+  delineated at jaccard 0.53-0.97 and kept out of `ice_candidates.tsv` because their region
+  carries no recognised T4SS, relaxase or oriT (`category = none`). Recall is limited by the
+  profiles, not by the delineation; `all_regions.tsv` is where such elements can still be found.
+- **Elements under ~20 kb are usually swallowed** by the larger region they sit in (benchmark:
+  2 of 9 hit). This is the same problem as tandem elements seen from the other side, and it is
+  why IMEs score worst (1 of 3).
 - **Tandem elements are not split (to do).** Where several ICEs sit next to each
   other, they are reported as one region. In the benchmark, the three tandem ICEs
   of *Bordetella petrii* (ICE-GI1/GI2/GI3, 1,083,989–1,595,651, GI2 and GI3 abutting

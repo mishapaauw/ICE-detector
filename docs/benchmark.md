@@ -97,7 +97,160 @@ these two groups means letting the pipeline skip PPanGGOLiN's drawing step (or r
 subcommands instead of `all`) — a change to the pipeline, not to the benchmark. Until then
 both groups are `blocked` and `run_species.py` refuses them (`--mode markers` overrides).
 
-## Pilot result (*Bacillus subtilis*)
+## Full run: 47 species groups
+
+All 47 runnable groups, from commit `e09fe5d`, 8 CPUs, shipped defaults, **59 min** in total
+(0.2–4.2 min per group). 44 groups scored, **64 of the 73 elements**; the 9 unscored are the
+two single-genome groups (2 elements), the two *Mycoplasma* groups that crash
+(7 elements, see below) and *P. carotovorum* (no scorable element).
+
+### Headline
+
+| Measure | Result |
+|---|---|
+| **Reciprocal hits (≥ 50% both ways)** | **41/64 (64%)** |
+| Hit somewhere in `all_regions` (ceiling) | 46/64 (72%) |
+| ... in a spot region | 38/56 (68%) |
+| ... in a marker region | 39/64 (61%) |
+| Partially overlapped (≥ 10% or ≥ 1 kb) | 56/64 (88%) |
+| Not overlapped at all | 8/64 (12%) |
+| Median jaccard (all elements) | 0.80 |
+| **Median \|Δstart\| of hits** | **310 bp** |
+| **Median \|Δend\| of hits** | **379 bp** |
+
+So: **88% of validated elements are found somewhere**, two thirds are delineated well enough
+to call a hit, and where the tool does hit, its boundaries land within a few hundred bp of
+the published ones. Eight bp-exact edges and three bp-perfect elements (ICEXTD, TnGBS2,
+ICECspPOL2 — jaccard 1.000 on both edges) came out of the run.
+
+Categories assigned: `ICE_noOriT` 28, `ICE` 18, `dICE_noOriT` 3, `iOriT` 3, `dICE` 1,
+`other` 2, `IME_noOriT` 1. Two elements reached 7/7 evidence (Tn6413, ICEKp1).
+
+### Per species
+
+| Species | Elements | Hits | min | Elements (verdict, jaccard) |
+|---|---|---|---|---|
+| *Azoarcus sp.* | 1 | 1 | 1.2 | ICEXTD **hit** 1.00 |
+| *Bacillus subtilis* | 1 | 1 | 1.0 | ICEBs1 **hit** 1.00 |
+| *Bacteroides fragilis* | 1 | 1 | 1.6 | CTn9343 **hit** 0.81 |
+| *Bordetella petrii* | 4 | 0 | 2.6 | ICE-GI1 part 0.45; ICE-GI2 part 0.25; ICE-GI3 part 0.18; ICE-GI6 part 0.31 |
+| *Chryseobacterium sp.* | 1 | 1 | 2.3 | ICECspPOL2 **hit** 1.00 |
+| *Clostridium difficile* | 2 | 1 | 1.6 | Tn5397 **hit** 0.98; Tn6194 [CTnCD11] part 0.28 |
+| *Delftia sp.* | 1 | 1 | 1.8 | phn Island **hit** 0.99 |
+| *Elizabethkingia anophelis* | 1 | 1 | 1.2 | ICEEa1 **hit** 1.00 |
+| *Enterobacter sp.* | 1 | 1 | 1.3 | Tn6397 **hit** 1.00 |
+| *Glaesserella parasuis* | 2 | 2 | 0.9 | ICEGpa1804 **hit** 0.96; ICEHpa1 **hit** 0.70 |
+| *Glaesserella sp.* | 1 | 1 | 0.4 | 15-184 ICE **hit** 0.99 |
+| *H. somni* | 1 | 1 | 0.8 | ICEHs02 **hit** 0.65 |
+| *Helicobacter pylori* | 1 | 1 | 0.6 | ICEHpyP12-1 **hit** 0.94 |
+| *Klebsiella pneumoniae* | 1 | 1 | 1.6 | ICEKp1 **hit** 0.87 |
+| *Lactococcus lactis* | 1 | 1 | 0.9 | Tn6098 **hit** 0.98 |
+| *Legionella pneumophila* | 2 | 2 | 0.9 | LpcGI-2 **hit** 0.60; Trb-1 **hit** 1.00 |
+| *Mannheimia haemolytica* | 1 | 0 | 0.8 | ICEMh1 part 0.23 |
+| *Mesorhizobium ciceri* | 4 | 0 | 1.4 | ICEMcSym(1271)-α part 0.09; ICEMcSym(1271)-β miss 0.00; ICEMcSym(1271)-γ miss 0.00; ICEMcSym1192 part 0.08 |
+| *Mesorhizobium loti* | 1 | 0 | 1.5 | ICEMlSym(R7A) part 0.15 |
+| *Mesorhizobium loti* | 3 | 0 | 1.4 | ICEMlSym(NZP2037)-α part 0.18; ICEMlSym(NZP2037)-β miss 0.00; ICEMlSym(NZP2037)-γ miss 0.00 |
+| *N. mucosa* | 1 | 1 | 1.5 | Tn6745 **hit** 0.99 |
+| *P. syringae* | 1 | 0 | 2.1 | ICE-DQ part 0.34 |
+| *Pasteurella multocida* | 1 | 1 | 0.7 | ICEPmu1 **hit** 0.99 |
+| *Proteus cibarius* | 1 | 0 | 1.1 | ICEPciChn180 part 0.49 |
+| *Proteus mirabilis* | 3 | 2 | 1.4 | ICEPm1 part 0.39; ICEPmiChnChSC1905 **hit** 0.61; ICEPmiUSA1 **hit** 0.98 |
+| *Pseudomonas aeruginosa* | 4 | 3 | 2.6 | ICEPae1161 miss 0.00; PAPI-1 **hit** 0.99; Tn6413 **hit** 0.99; Tn6587 **hit** 0.93 |
+| *R.anatipestifer RCAD0133* | 1 | 1 | 0.7 | ICERanRCAD0133-1 **hit** 0.87 |
+| *Rheinheimera sp.* | 1 | 1 | 0.8 | ICERspD18B **hit** 0.82 |
+| *Saccharopolyspora erythraea* | 1 | 0 | 4.2 | pSE211 {AICE} miss 0.00 |
+| *Salmonella enterica* | 1 | 1 | 1.4 | SPI-7 **hit** 0.98 |
+| *Shewanella halifaxensis* | 1 | 1 | 0.7 | ICEShaJpn1 **hit** 0.79 |
+| *Shewanella putrefaciens* | 1 | 0 | 2.1 | ICESpuPO1 part 0.07 |
+| *Staphylococcus aureus* | 1 | 1 | 1.0 | Tn5801 **hit** 1.00 |
+| *Streptococcus agalactiae* | 4 | 4 | 0.9 | ICESa2603 **hit** 0.82; ICESag37 **hit** 1.00; TnGBS1 **hit** 0.67; TnGBS2 (genomic island X) **hit** 1.00 |
+| *Streptococcus equi* | 1 | 1 | 0.7 | ICESe2 **hit** 0.94 |
+| *Streptococcus mutans* | 1 | 1 | 0.6 | TnSmu1 **hit** 0.70 |
+| *Streptococcus pneumoniae* | 1 | 0 | 0.8 | Tn7089 miss 0.00 |
+| *Streptococcus salivarius* | 1 | 0 | 0.7 | IME_SsalL25_oriT part 0.15 |
+| *Streptococcus suis* | 2 | 2 | 0.8 | ICESsu05ZYH33-1 **hit** 1.00; ICESsu90-1330 **hit** 0.59 |
+| *Streptomyces coelicolor* | 1 | 0 | 2.2 | SLP1 {AICE} miss 0.00 |
+| *Thiomonas sp.* | 1 | 1 | 1.0 | ICE19 **hit** 0.89 |
+| *Vibrio cholerae* | 1 | 1 | 1.1 | ICEVchBan9 **hit** 0.98 |
+| *Vibrio vulnificus* | 1 | 1 | 1.5 | MGIVvuTai1 **hit** 0.70 |
+| *Y. hibernica* | 1 | 1 | 0.6 | ICEYh1 **hit** 1.00 |
+
+### What predicts success
+
+From `breakdowns.tsv`:
+
+| Dimension | Value | Hits | Median jaccard |
+|---|---|---|---|
+| Element size | 20–50 kb | 10/12 (83%) | 0.99 |
+| | 50–100 kb | 17/20 (85%) | 0.84 |
+| | > 100 kb | 12/23 (52%) | 0.79 |
+| | **< 20 kb** | **2/9 (22%)** | 0.00 |
+| Mode that produced the call | spots | 30/39 (77%) | 0.93 |
+| | markers | 11/17 (65%) | 0.79 |
+| Marker edge type | **dr/dr** | **6/7 (86%)** | **1.00** |
+| | gc on one or both edges | 1/6 (17%) | 0.58 |
+| Element type | ICE | 40/61 (66%) | 0.82 |
+| | IME | 1/3 (33%) | 0.15 |
+| Assembly level | Complete Genome | 37/59 (63%) | 0.70 |
+| | Contig / Chromosome (draft) | 4/4 (100%) | 0.89–0.94 |
+
+Three things stand out:
+
+1. **Mid-sized elements (20–100 kb) are the sweet spot**: 27 of 32 hit, median jaccard 0.84–0.99.
+2. **Small elements (< 20 kb) are mostly swallowed** by the larger region they sit in: 2/9,
+   median jaccard 0. IMEs are small, which explains the 1/3 IME rate.
+3. **Direct-repeat edges are the good ones.** Where marker mode set both edges from an att
+   pair, the median jaccard is 1.00 (6/7 hit); GC-extended edges give 0.58 (1/6). The DR
+   search is the single most valuable boundary signal in the tool.
+
+Draft assemblies did *not* do worse — all four draft/chromosome-level focal genomes hit.
+
+### Why the 23 non-hits fail
+
+| Diagnosis | n | Meaning |
+|---|---|---|
+| `merged` | 6 | the element is inside a region that is far too large |
+| `filtered_out` | 5 | delineated well (up to jaccard 0.96) but dropped for lack of a mobility marker |
+| `not_detected` | 5 | no region overlaps it |
+| `split` | 3 | two or three regions cover it completely, none reciprocally ≥ 50% |
+| `partial_overlap` | 3 | only a fragment of the element was called |
+| `contains_partial_record` | 1 | ICEberg's record is a fragment; not scorable on boundaries |
+
+**Boundary problems (merged + split + partial = 12) outnumber detection problems (5).** The
+tool usually knows *where* the element is; it is the edges that are wrong.
+
+### The five systematic weaknesses
+
+1. **Tandem elements** (see the *B. petrii* case above): 4 elements lost. Three ICEs in one
+   569 kb RGP, each fully contained, not one boundary right.
+2. **Giant multipartite symbiosis islands** — *Mesorhizobium* went 0/8. ICEMlSym/ICEMcSym are
+   ~500 kb and ICEberg splits them into α/β/γ pieces. Three of the eight *are* reciprocal hits
+   in `all_regions` (β at jaccard 0.96) and were then dropped as `category = none`: the island
+   body carries no mobility gene, while the small fragments that do carry one are the wrong
+   pieces.
+3. **AICEs are outside the evidence model** — pSE211 (filtered out, jaccard 0.97 in
+   `all_regions`) and SLP1 (not detected at all). Actinomycete ICEs transfer double-stranded
+   DNA with a single FtsK/SpoIIIE translocase (TraB) and carry no MOB relaxase, no T4SS and no
+   recognised oriT, so no mobility marker can fire. **A TraB/FtsK HMM would fix both.**
+4. **The mobility filter is the biggest single cause of lost hits** — 5 `filtered_out`, each
+   one delineated at jaccard 0.53–0.97. Recall is limited by the oriT/MOB/T4SS profiles, not
+   by delineation. `all_regions` recovers 5 elements that `ice_candidates.tsv` drops.
+5. **Comparator choice inflates RGPs.** *S. putrefaciens* produced a single **1.59 Mb** RGP (a
+   third of the chromosome) containing the 111 kb ICESpuPO1 — jaccard 0.07. That group's
+   comparators include genus-rank fallbacks; `rank_used` in the manifest marks 28 such
+   comparators, and whether genus-rank groups systematically do worse is worth testing.
+
+### A bug this found
+
+`find_marker_regions.py:461` calls `sys.exit("No marker candidates.")` when a genome set
+yields no marker candidate at all. That is a non-zero exit, so `run_all.py` aborts and throws
+away the spot-mode results it had already computed. Both *Mycoplasma* groups (665 kb minimal
+genomes, no clustered mobility genes) die this way, costing **7 of the 73 elements**. An empty
+result is a valid answer: it should write empty tables and exit 0.
+
+## Case studies
+
+### *Bacillus subtilis*: a conserved ICE only marker mode can see
 
 | Element | Verdict | Jaccard | Δstart | Δend | Call |
 |---|---|---|---|---|---|
@@ -111,7 +264,7 @@ base; the left edge is 61 bp further out because the candidate includes the attL
 MacSyFinder found a complete `T4SS_typeFA` (8/8) and an `MOBT` relaxase; no oriT profile hit,
 hence `ICE_noOriT`.
 
-## Second case (*Bordetella petrii*): adjacent elements
+### *Bordetella petrii*: adjacent elements
 
 `GCA_000067205.1` carries four experimentally validated ICEs, three of them in tandem
 (ICE-GI1 1,083,989–1,339,502; ICE-GI2 1,350,129–1,493,558; ICE-GI3 1,493,541–1,595,651).
@@ -136,7 +289,7 @@ marker region that overlaps a spot candidate, so here the coarser call wins. Wor
 considering as a change to `combine_modes.py`, and the reason `element_hits.tsv` scores both
 modes separately.
 
-## Third case (*Clostridium difficile*): a clean hit and a partial record
+### *Clostridium difficile*: a clean hit and a partial record
 
 Two focal genomes in one run (GCA_000009205.2, GCA_000210455.1) + 5 comparators, 1.7 min.
 
@@ -154,7 +307,7 @@ element — and the 27.4 kb candidate contains all of it, with a `tRNA-Arg(cct)`
 naively this looks like a merge; it is why `score_boundaries = False` elements get the
 `contains_partial_record` diagnosis instead.
 
-## Fourth case (*Neisseria mucosa*): a draft assembly
+### *Neisseria mucosa*: a draft assembly
 
 `GCA_000173875.1` is a 67-contig draft assembly — the fragmented-input case.
 
@@ -166,16 +319,3 @@ Called `ICE_noOriT` (4/7 evidence: T4SS + MOB relaxase, a 16 bp DR, atypical GC)
 mode; marker mode agrees on the right edge to the base and sets its left edge 907 bp inside
 (`core`, i.e. no DR/tRNA/GC edge found on that side). Being a draft assembly did not hurt
 here: the element sits well inside its contig, so neither edge is a contig border.
-
-## Pilot results so far
-
-| Group | Genomes | Elements | Hits | Run time | Note |
-|---|---|---|---|---|---|
-| *Bacillus subtilis* | 6 | 1 | 1 | 1.1 min | ICEBs1, jaccard 0.997, Δend 0; marker mode only |
-| *Bordetella petrii* | 6 | 4 | 0 | 2.6 min | three tandem ICEs in one 569 kb RGP (all `merged`) |
-| *Clostridium difficile* | 7 | 2 | 1 | 1.7 min | Tn5397 jaccard 0.984; Tn6194 record is partial |
-| *Neisseria mucosa* | 6 | 1 | 1 | 1.5 min | Tn6745 jaccard 0.992 on a 67-contig draft |
-| **Total** | | **8** | **3** | | 7 of 8 elements fully contained in a called region |
-
-Of the five elements without a reciprocal hit, four are the *B. petrii* tandem (contained but
-merged) and one is a partial ICEberg record — so far not one element has been missed outright.
