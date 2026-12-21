@@ -43,7 +43,7 @@ def main():
     for g in groups:
         d = OUT / g["group_id"] / "scoring"
         if not (d / "summary.tsv").exists():
-            if g["run_mode"] != "blocked":
+            if g["run_mode"] != "blocked":   # "single" groups do run
                 missing.append(g["group_id"])
             continue
         for row in read_tsv(d / "element_hits.tsv"):

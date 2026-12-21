@@ -133,6 +133,11 @@ def main():
                     help="min fraction of the oriT profile a hit must cover (default: 0.7)")
     ap.add_argument("--orit-max-evalue", type=float, default=0.01,
                     help="max E-value for oriT hits (default: 0.01)")
+    ap.add_argument("--no-pangenome", action="store_true",
+                    help="single-genome mode: annotate with pyrodigal (annotate_genomes.py) "
+                         "instead of running PPanGGOLiN, and use marker mode only. "
+                         "PPanGGOLiN cannot build a pangenome from one or two genomes; this "
+                         "is selected automatically when the input holds a single genome")
     ap.add_argument("--min-evidence", type=int, default=2,
                     help="min evidence count (of 7) for ice_candidates.tsv (default: 2)")
     ap.add_argument("--dr-outside", type=int, default=5000,
@@ -148,6 +153,9 @@ def main():
     ap.add_argument("--gc-z", type=float, default=2.0,
                     help="|GC z-score| counted as atypical GC (default: 2)")
     args = ap.parse_args()
+    if args.no_pangenome and args.mode != "markers":
+        print("[run_all] --no-pangenome: forcing --mode markers (spot mode needs RGPs)")
+        args.mode = "markers"
     preflight(args)
 
     out = Path(args.outdir)
@@ -261,7 +269,17 @@ def whole_genome_steps(args, out, logs, fasta_list):
         cmd.append("--linear")
     run(cmd, logs / "make_fasta_list.log")
 
-    if not args.skip_ppanggolin:
+    n_genomes = sum(1 for line in open(fasta_list) if line.strip())
+    if n_genomes < 2 and not args.no_pangenome:
+        print(f"[run_all] {n_genomes} genome in the input: PPanGGOLiN cannot build a "
+              f"pangenome, switching to --no-pangenome (marker mode)")
+        args.no_pangenome = True
+        args.mode = "markers"
+    if args.no_pangenome:
+        run([py, SCRIPTS / "annotate_genomes.py", "--fasta-list", fasta_list,
+             "-o", out / "ppanggolin", "--proteins", out / "conjugation" / "proteins"],
+            logs / "annotate_genomes.log")
+    elif not args.skip_ppanggolin:
         run(["bash", SCRIPTS / "run_ppanggolin.sh", fasta_list, out / "ppanggolin", args.cpu],
             logs / "ppanggolin.log")
 

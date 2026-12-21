@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+import annotate_genomes
 import build_table
 import common
 import extract_regions
@@ -1452,3 +1453,60 @@ def test_the_filter_keeps_comments_and_drops_profiles_with_no_cutoff():
     rows = [header, " ".join(f) + "\n"]
     out = filter_integrase_hits.filter_domtbl(rows, {"PF00589": 27.1})
     assert out == [header]                     # unknown profile: no cutoff, not kept
+
+
+# --- single-genome mode: pyrodigal annotation in PPanGGOLiN's shape --------------------
+
+def test_annotate_genomes_writes_the_tables_marker_mode_reads(tmp_path):
+    """A real gene call on a small synthetic contig, in PPanGGOLiN's layout."""
+    import random
+    random.seed(42)
+    # a contig long enough for pyrodigal's metagenomic models to call something
+    seq = "".join(random.choice("ACGT") for _ in range(30000))
+    fasta = tmp_path / "g1.fna"
+    fasta.write_text(">c1\n" + "\n".join(seq[i:i + 70] for i in range(0, len(seq), 70)) + "\n")
+    flist = tmp_path / "genomes.fasta.list"
+    flist.write_text(f"g1\t{fasta}\n")
+    out, prot = tmp_path / "ppg", tmp_path / "proteins"
+    argv = sys.argv
+    sys.argv = ["annotate_genomes.py", "--fasta-list", str(flist), "-o", str(out),
+                "--proteins", str(prot)]
+    try:
+        annotate_genomes.main()
+    finally:
+        sys.argv = argv
+
+    table = pd.read_csv(out / "table" / "g1.tsv", sep="\t")
+    assert list(table.columns) == annotate_genomes.TABLE_COLS
+    assert len(table) > 0
+    assert set(table["contig"]) == {"c1"}
+    assert set(table["strand"]) <= {"+", "-"}
+    # family must be unique per gene: find_marker_regions counts genomes per family
+    assert table["family"].nunique() == len(table)
+    assert (table["gene"] == table["family"]).all()
+    assert set(table["partition"]) == {"cloud"}
+    assert table["RGP"].isna().all() or (table["RGP"].fillna("") == "").all()
+
+    # build_table.py reads both of these unconditionally
+    assert list(pd.read_csv(out / "spots.tsv", sep="\t").columns) == ["spot_id", "rgp_id"]
+    assert len(pd.read_csv(out / "spots.tsv", sep="\t")) == 0
+    rgp = pd.read_csv(out / "regions_of_genomic_plasticity.tsv", sep="\t")
+    assert "region" in rgp.columns and "genome" in rgp.columns and len(rgp) == 0
+
+    # MacSyFinder's layout, so detect_conjugation.sh can skip pangenome.h5
+    assert (prot / "g1.faa").is_file()
+    assert (prot / "by_contig" / "g1" / "c1.faa").is_file()
+    n_prot = (prot / "g1.faa").read_text().count(">")
+    assert n_prot == len(table)
+    assert "*" not in (prot / "g1.faa").read_text()      # stop codons stripped
+    assert (out / "versions.txt").is_file()
+
+
+def test_gene_rows_numbers_genes_like_ppanggolin():
+    class G:
+        def __init__(self, b, e, st):
+            self.begin, self.end, self.strand = b, e, st
+    rows = annotate_genomes.gene_rows("GCA_1", {"c1": [G(10, 100, 1), G(200, 300, -1)]})
+    assert [r["gene"] for r in rows] == ["GCA_1_CDS_0001", "GCA_1_CDS_0002"]
+    assert [r["strand"] for r in rows] == ["+", "-"]
+    assert rows[0]["start"] == 10 and rows[0]["stop"] == 100

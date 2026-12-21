@@ -11,7 +11,8 @@ for run_species.py / score_species.py.
 run_mode:
   both     >= 4 genomes: PPanGGOLiN spots plus marker mode (the shipped default)
   markers  2-3 genomes: too few for meaningful spots
-  blocked  1 genome: the single-genome path is not supported yet (see docs/benchmark.md)
+  single   1 genome: no pangenome is possible, so run_all.py --no-pangenome annotates
+           with pyrodigal and runs marker mode only (annotate_genomes.py)
 """
 import argparse
 from collections import Counter, defaultdict
@@ -63,7 +64,7 @@ def main():
             raise SystemExit(f"[groups] focal genome(s) not downloaded in {gid}: {missing}")
         comps = [a for a in comps if a not in set(missing)]
         n = len(focal) + len(comps)
-        mode = "both" if n >= MIN_GENOMES_FOR_SPOTS else ("markers" if n > 1 else "blocked")
+        mode = "both" if n >= MIN_GENOMES_FOR_SPOTS else ("markers" if n > 1 else "single")
         rows.append({
             "group_id": gid, "species": g["species"], "species_taxid": g["species_taxid"],
             "run_mode": mode, "n_genomes": n, "n_focal": len(focal),

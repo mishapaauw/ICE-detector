@@ -219,7 +219,10 @@ def main():
     if not truth:
         sys.exit(f"[score] no scorable ground-truth element for {args.group_id}")
     base = Path(args.outroot) / args.group_id
-    modes = ["spots", "markers"] if group["run_mode"] == "both" else [group["run_mode"]]
+    # run_mode "single" (one genome, no pangenome) writes its regions under markers/, like
+    # any marker-mode run; only the annotation step differs.
+    run_mode = "markers" if group["run_mode"] == "single" else group["run_mode"]
+    modes = ["spots", "markers"] if run_mode == "both" else [run_mode]
     tables = load_candidates(base / "run", modes)
     focal = set(group["focal"])
 

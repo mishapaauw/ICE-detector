@@ -51,7 +51,7 @@ genomes; run it in the background with a log.
 |---|---|---|
 | `both` | ≥ 4 genomes (40 groups) | the shipped default: spots + markers |
 | `markers` | 2–3 genomes (7 groups) | too few genomes for meaningful PPanGGOLiN spots |
-| `blocked` | 1 genome (2 groups) | not supported yet, see [Single-genome groups](#single-genome-groups) |
+| `single` | 1 genome (2 groups) | no pangenome is possible: pyrodigal + marker mode, see [Single-genome groups](#single-genome-groups) |
 
 ## Reading the scores
 
@@ -89,13 +89,38 @@ an att pair.
 ## Single-genome groups
 
 *Azorhizobium caulinodans* (GCA_000010525.1) and *Helicobacter hepaticus* (GCA_000007905.1)
-have no comparator in the manifest, and `ppanggolin all` fails on a single genome: with one
-genome there are 0 RGPs and 0 spots, and the run dies drawing an empty spot dendrogram
-(`ValueError: empty distance matrix`). The pangenome itself is built, and
-`ppanggolin write_genomes --table` writes the gene table marker mode needs, so supporting
-these two groups means letting the pipeline skip PPanGGOLiN's drawing step (or running its
-subcommands instead of `all`) — a change to the pipeline, not to the benchmark. Until then
-both groups are `blocked` and `run_species.py` refuses them (`--mode markers` overrides).
+have no comparator in the manifest, and `ppanggolin all` cannot run on one genome: with a
+single genome there are 0 RGPs and 0 spots, and the run dies drawing an empty spot
+dendrogram (`ValueError: empty distance matrix`) **before** `table/` is written, so nothing
+downstream has gene coordinates. (With two genomes it gets further and then dies in
+partitioning: `The gene family has not been associated to a partition`.)
+
+Marker mode does not need a pangenome — it starts from the mobility genes themselves — only
+PPanGGOLiN's *output*. `run_all.py --no-pangenome` therefore calls `annotate_genomes.py`,
+which runs pyrodigal (the same gene caller PPanGGOLiN uses, already an environment
+dependency) and writes the three things the pipeline actually reads: `table/<genome>.tsv`
+with the columns PPanGGOLiN writes, the protein FASTAs in MacSyFinder's `by_contig` layout
+so `detect_conjugation.sh` can skip extracting genes from `pangenome.h5`, and empty
+`spots.tsv` / `regions_of_genomic_plasticity.tsv`, which `build_table.py` reads
+unconditionally. Every gene is its own family and every partition is `cloud`: with one
+genome there is no frequency across genomes to estimate, so no partition claim would mean
+anything, and marker mode branches on neither. `run_all.py` selects this path by itself when
+the input holds one genome, and `run_species.py` passes the flag explicitly for a `single`
+group.
+
+Both groups now run:
+
+| Group | Element | Result |
+|---|---|---|
+| *A. caulinodans* | ICEAc, 89,794 bp | **hit**, jaccard 0.98 (4,346,088–4,433,925 vs 4,346,061–4,435,854), `ICE_noOriT`, 6/8 evidence |
+| *H. hepaticus* | HHGI1, 71,027 bp | missed: no marker cluster qualifies |
+
+HHGI1 is missed for an ordinary reason rather than a broken path. MacSyFinder finds **no
+conjugation system at all** in that genome, there is no relaxase and no translocase, and the
+element's only marker is a single tyrosine recombinase inside it (CDS_0261 at
+263,405–264,250). The one oriT hit lies 1.4 Mb away at 1,627,540 and fails the E-value
+filter (0.15) in any case, so the cluster is integrase-only — which the selection rule
+rejects deliberately, because integrase-only clusters are mostly prophages.
 
 ## Full run: 47 species groups
 

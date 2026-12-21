@@ -32,13 +32,22 @@ mkdir -p "$OUTDIR/proteins" "$OUTDIR/macsyfinder"
   echo "seed: not applicable (MacSyFinder is deterministic)"
 } > "$OUTDIR/versions.txt"
 
-ppanggolin fasta -p "$PPG/pangenome.h5" -o "$OUTDIR/proteins" --genes all -f \
-  --log "$OUTDIR/ppanggolin_fasta.log"
-python "$ROOT/scripts/make_proteins.py" --genes "$OUTDIR/proteins/all_genes.fna" \
-  --tables "$PPG/table" -o "$OUTDIR/proteins"
-rm "$OUTDIR/proteins/all_genes.fna"
+# Single-genome mode (run_all.py --no-pangenome) has no pangenome.h5 to extract genes
+# from: annotate_genomes.py has already written the proteins in this very layout.
+if [ -s "$PPG/pangenome.h5" ]; then
+  ppanggolin fasta -p "$PPG/pangenome.h5" -o "$OUTDIR/proteins" --genes all -f \
+    --log "$OUTDIR/ppanggolin_fasta.log"
+  python "$ROOT/scripts/make_proteins.py" --genes "$OUTDIR/proteins/all_genes.fna" \
+    --tables "$PPG/table" -o "$OUTDIR/proteins"
+  rm "$OUTDIR/proteins/all_genes.fna"
+elif ls "$OUTDIR"/proteins/by_contig/*/*.faa > /dev/null 2>&1; then
+  echo "no pangenome.h5: using the proteins already in $OUTDIR/proteins (single-genome mode)"
+else
+  echo "neither $PPG/pangenome.h5 nor proteins in $OUTDIR/proteins" >&2
+  exit 1
+fi
 
-rm -rf "$OUTDIR/macsyfinder"
+rm -rf "${OUTDIR:?}/macsyfinder"
 for faa in "$OUTDIR"/proteins/by_contig/*/*.faa; do
   genome=$(basename "$(dirname "$faa")")
   contig=$(basename "$faa" .faa)

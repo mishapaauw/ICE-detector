@@ -167,6 +167,7 @@ The final result is `results/test/combined/ice_candidates.tsv` (see [Output](#ou
 | Option | Default | Meaning |
 |---|---|---|
 | `--mode` | `both` | `spots`, `markers` or `both` (spots first, markers adds what spot mode cannot see); see [Marker mode](#marker-mode-conserved-elements) |
+| `--no-pangenome` | off | single-genome mode: annotate with pyrodigal instead of running PPanGGOLiN, marker mode only. Selected automatically for a one-genome input; see [Single-genome mode](#single-genome-mode) |
 | `--seed-gap` | 30 | markers: cluster mobility genes at most this many genes apart |
 | `--min-markers` | 2 | markers: minimum distinct marker types (conj, relaxase, integrase, oriT; a relaxase or a translocase is enough on its own) |
 | `--max-extend` | 250000 | markers: maximum bp searched outward from each core edge |
@@ -403,6 +404,36 @@ python scripts/benchmark/make_groups.py
 python scripts/benchmark/run_species.py 1423_Bacillus_subtilis --cpu 8
 python scripts/benchmark/score_species.py 1423_Bacillus_subtilis
 ```
+
+## Single-genome mode
+
+`ppanggolin all` cannot build a pangenome from one genome: there are 0 RGPs and 0 spots, and
+the run dies drawing an empty spot dendrogram (`ValueError: empty distance matrix`) before
+`table/` is written, so nothing downstream gets gene coordinates. With two genomes it gets
+further and dies in partitioning instead (`The gene family has not been associated to a
+partition`).
+
+Marker mode does not need a pangenome — it starts from the mobility genes themselves — only
+PPanGGOLiN's *output*. With `--no-pangenome` (automatic when the input holds a single
+genome) `annotate_genomes.py` runs **pyrodigal**, the same gene caller PPanGGOLiN uses and
+already a dependency, and writes what the pipeline reads:
+
+- `ppanggolin/table/<genome>.tsv` in PPanGGOLiN's columns — coordinates and strand for
+  `find_marker_regions.py`, the `RGP` column (empty) for `summarize_conjugation.py`, and
+  `family`, which marker mode uses only to count in how many genomes an element occurs
+  (one, here). Every gene is its own family and every partition is `cloud`: with one genome
+  there is no frequency across genomes to estimate, so no partition claim would be
+  meaningful, and nothing in marker mode branches on it.
+- the protein FASTAs in MacSyFinder's `by_contig` layout, so `detect_conjugation.sh` skips
+  extracting genes from `pangenome.h5`
+- empty `spots.tsv` and `regions_of_genomic_plasticity.tsv`, which `build_table.py` reads
+  unconditionally
+
+Spot mode is not available this way, and `--mode` is forced to `markers`. On the two
+benchmark species that have no comparator genome, this recovers ICEAc in
+*A. caulinodans* at jaccard 0.98 (6/8 evidence); HHGI1 in *H. hepaticus* is still missed,
+because its only marker is a single integrase and integrase-only clusters are rejected as
+probable prophages.
 
 ## Limitations
 

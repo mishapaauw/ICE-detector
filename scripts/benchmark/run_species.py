@@ -49,17 +49,19 @@ def main():
     ap.add_argument("--cpu", type=int, default=8)
     ap.add_argument("--outroot", default=str(OUT))
     ap.add_argument("--mode", choices=["spots", "markers", "both"],
-                    help="override the group's run_mode (default: from groups.tsv)")
+                    help="override the group's run_mode (default: from groups.tsv; a group "
+                         "with one genome runs markers with --no-pangenome)")
     ap.add_argument("--dry-run", action="store_true", help="print the command, change nothing")
     ap.add_argument("--force", action="store_true", help="re-run even if this group is done")
     args = ap.parse_args()
 
     group = get_group(args.group_id)
     mode = args.mode or group["run_mode"]
-    if mode == "blocked":
-        sys.exit(f"[run_species] {args.group_id} has only {group['n_genomes']} genome(s): the "
-                 "single-genome path is not supported yet (see docs/benchmark.md). Use "
-                 "--mode markers to try anyway.")
+    # A single genome has no pangenome: run_all.py annotates with pyrodigal and runs marker
+    # mode only. It detects this by itself, but pass the flag so the command is explicit.
+    single = mode == "single"
+    if single:
+        mode = "markers"
 
     base = Path(args.outroot) / args.group_id
     indir, rundir = base / "input", base / "run"
@@ -69,6 +71,8 @@ def main():
 
     cmd = [sys.executable, str(RUN_ALL), str(indir), "-o", str(rundir),
            "--cpu", str(args.cpu), "--mode", mode]
+    if single:
+        cmd.append("--no-pangenome")
     print(f"[run_species] {args.group_id}: {group['species']} "
           f"({group['n_focal']} focal + {group['n_comparators']} comparators = "
           f"{group['n_genomes']} genomes), mode {mode}, "

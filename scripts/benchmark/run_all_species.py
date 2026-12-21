@@ -7,7 +7,8 @@
 Sequential and resumable: results/benchmark/progress.tsv records every group that finished,
 and a re-run skips those (--force re-runs them). Each group gets its own log in
 logs/benchmark/<group_id>.log; the ICE-detector commit is recorded per group by
-run_species.py. Groups with run_mode `blocked` (a single genome, see docs/benchmark.md) are
+run_species.py. Every group is runnable: one with a single genome goes through
+run_all.py --no-pangenome (pyrodigal + marker mode), and groups that still cannot run are
 skipped with a note.
 """
 import argparse
@@ -61,7 +62,7 @@ def main():
         if missing:
             sys.exit(f"[run_all_species] unknown group(s): {sorted(missing)}")
     runnable = [g for g in groups if g["run_mode"] != "blocked"]
-    blocked = [g for g in groups if g["run_mode"] == "blocked"]
+    blocked = [g for g in groups if g["run_mode"] == "blocked"]   # none as of the single mode
     already = done_groups(args.force)
     todo = [g for g in runnable if g["group_id"] not in already]
 
