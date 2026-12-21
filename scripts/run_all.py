@@ -183,6 +183,10 @@ def main():
                "--nhmmscan", out / "orit" / "nhmmscan", "--orit-hmm", args.orit_hmm,
                "--orit-max-evalue", args.orit_max_evalue, "--orit-min-cov", args.orit_min_cov,
                "--trnas", out / "trna" / "trnas.tsv", "-o", base / "regions",
+               "--translocase-hmmsearch", out / "translocase" / "hmmsearch",
+               "--translocase-hmm", args.translocase_hmm,
+               "--translocase-max-len", args.translocase_max_len,
+               "--translocase-min-score", args.translocase_min_score,
                "--seed-gap", args.seed_gap, "--min-markers", args.min_markers,
                "--max-extend", args.max_extend, "--trim-gap", args.trim_gap,
                "--trna-dist", args.trna_dist, "--min-orfs", args.min_orfs,
@@ -300,13 +304,6 @@ def region_steps(args, out, base, logs, fasta_list):
         logs / "summarize_orit.log")
     run([py, SCRIPTS / "gc_content.py", "--regions", regions, "--fasta-list", fasta_list,
          "-o", base / "gc", "--flank", args.gc_flank], logs / "gc_content.log")
-    run([py, SCRIPTS / "summarize_translocase.py", "--regions", regions,
-         "--region-genes", genes, "--hmmsearch", out / "translocase" / "hmmsearch",
-         "--integrase", base / "integrase" / "integrase.tsv", "--gc", base / "gc" / "gc.tsv",
-         "--input-contigs", out / "input_contigs.tsv", "--hmm", args.translocase_hmm,
-         "-o", base / "translocase", "--max-len", args.translocase_max_len,
-         "--min-score", args.translocase_min_score],
-        logs / "summarize_translocase.log")
     run([py, SCRIPTS / "direct_repeats.py", "--regions", regions, "--fasta-list", fasta_list,
          "-o", base / "dr", "--outside", args.dr_outside, "--inside", args.dr_inside,
          "--min-len", args.dr_min_len, "--max-copies", args.dr_max_copies],
@@ -314,6 +311,14 @@ def region_steps(args, out, base, logs, fasta_list):
     run([py, SCRIPTS / "trna_proximity.py", "--regions", regions,
          "--trnas", out / "trna" / "trnas.tsv", "--dr", base / "dr" / "dr.tsv",
          "-o", base / "trna", "--dist", args.trna_dist], logs / "trna_proximity.log")
+    run([py, SCRIPTS / "summarize_translocase.py", "--regions", regions,
+         "--region-genes", genes, "--hmmsearch", out / "translocase" / "hmmsearch",
+         "--integrase", base / "integrase" / "integrase.tsv", "--gc", base / "gc" / "gc.tsv",
+         "--input-contigs", out / "input_contigs.tsv", "--hmm", args.translocase_hmm,
+         "--trna", base / "trna" / "trna.tsv",
+         "-o", base / "translocase", "--max-len", args.translocase_max_len,
+         "--min-score", args.translocase_min_score],
+        logs / "summarize_translocase.log")
     run([py, SCRIPTS / "build_table.py", "--results", base,
          "--ppanggolin", out / "ppanggolin", "--gc-z", args.gc_z,
          "--min-evidence", args.min_evidence], logs / "build_table.log")

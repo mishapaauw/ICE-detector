@@ -82,7 +82,16 @@ Approach (after Cury et al. 2017 and Ares-Arroyo et al. 2026; see [References](#
      Mollicute ICEs scores 20-22 bits, just below Pfam's gathering threshold of 24;
      such a hit, or a protein under 300 aa, is reported as **degenerate**
      (`dTraB`/`dTraE` in `mobility_genes`): the domain is there but the protein is
-     too short or too diverged to be an intact motor
+     too short or too diverged to be an intact motor. Outside a Mollicute-like host
+     the translocase counts only in a region that also shows it is integrated: a
+     Tyr/Ser recombinase, **or** an att pair overlapping a tRNA (`trna_dr_overlap`),
+     which is the product of site-specific integration rather than a proxy for it.
+     SLP1 shows why: its 455 aa Tyr recombinase clears PF00589's sequence gathering
+     threshold (27.7 vs 27.1) but not the per-domain one (24.8), and `--cut_ga`
+     requires both, so no integrase is reported for the region; the 94 bp repeat on
+     tRNA-Tyr(gta) is what remains to show the element is integrated.
+     Marker mode also **seeds** on a translocase (see below), which is the only way
+     an AICE or Mollicute ICE can be found at all when it is present in every genome
    - a **tRNA/tmRNA at a region end**: many ICEs integrate into the 3' end of a
      tRNA or tmRNA gene. tRNAs are predicted with ARAGORN (pyaragorn); a region
      counts when a tRNA lies within 1 kb (`--trna-dist`) of either end, or
@@ -147,7 +156,7 @@ The final result is `results/test/combined/ice_candidates.tsv` (see [Output](#ou
 |---|---|---|
 | `--mode` | `both` | `spots`, `markers` or `both` (spots first, markers adds what spot mode cannot see); see [Marker mode](#marker-mode-conserved-elements) |
 | `--seed-gap` | 30 | markers: cluster mobility genes at most this many genes apart |
-| `--min-markers` | 2 | markers: minimum distinct marker types (conj, relaxase, integrase, oriT) |
+| `--min-markers` | 2 | markers: minimum distinct marker types (conj, relaxase, integrase, oriT; a relaxase or a translocase is enough on its own) |
 | `--max-extend` | 250000 | markers: maximum bp searched outward from each core edge |
 | `--min-orfs` | 10 | keep only regions with at least this many genes (after merging) |
 | `--merge-gap` | 3 | merge neighbouring RGPs at most this many genes apart; 0 = no merging |
@@ -174,14 +183,20 @@ Marker mode (part of the default `--mode both`; alone with `--mode markers`)
 starts from the mobility genes instead (`scripts/find_marker_regions.py`):
 
 1. **Selection.** Mobility genes are collected per contig: conjugation-system
-   genes (`conj`), relaxases, Tyr/Ser integrases and oriT hits (same filters as
-   spot mode). Genes at most `--seed-gap` (30) genes apart are clustered. A
-   cluster is kept if it has a relaxase (enough on its own: phages do not carry
-   MOB relaxases), or at least `--min-markers` (2) different types including a
-   conjugation gene or an oriT. Conjugation genes alone can be a secretion
-   system (e.g. a VirB-type T4SS), and clusters of integrases only are mostly
-   prophages. The **core** runs from the first to the last
-   mobility gene: the smallest the element can be.
+   genes (`conj`), relaxases, Tyr/Ser integrases, oriT hits and FtsK/SpoIIIE
+   translocases (same filters as spot mode). Genes at most `--seed-gap` (30) genes
+   apart are clustered. A cluster is kept if it has a relaxase (enough on its own:
+   phages do not carry MOB relaxases), a **translocase** (enough on its own: an AICE
+   or Mollicute ICE has no other marker to pair it with, so requiring a second type
+   would leave it with no seed at all), or at least `--min-markers` (2) different
+   types including a conjugation gene or an oriT. Conjugation genes alone can be a
+   secretion system (e.g. a VirB-type T4SS), and clusters of integrases only are
+   mostly prophages. A translocase next to a conjugation gene is the one exception:
+   there it neither qualifies the cluster nor counts toward `--min-markers`, since an
+   FtsK-family protein beside a secretion system is usually the host's own
+   segregation machinery. Translocase seeding is therefore strictly additive — it can
+   only add clusters that no other marker type could have seeded. The **core** runs
+   from the first to the last mobility gene: the smallest the element can be.
 2. **Delineation**, outward from the core, at most `--max-extend` (250 kb) per
    side and never into a neighbouring candidate. Each edge records its method
    (`boundary_left`, `boundary_right`):

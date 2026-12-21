@@ -132,6 +132,8 @@ def main():
     ap.add_argument("--region-genes", required=True)
     ap.add_argument("--hmmsearch", required=True)
     ap.add_argument("--integrase", required=True)
+    ap.add_argument("--trna", help="trna.tsv (trna_proximity.py); its trna_dr_overlap column "
+                                   "lets an att pair on a tRNA stand in for an integrase")
     ap.add_argument("--hmm", required=True, help="db/pfam/translocase.hmm (for the GA cutoff)")
     ap.add_argument("--gc", required=True)
     ap.add_argument("--input-contigs", required=True)
@@ -157,6 +159,10 @@ def main():
     regions = read_tsv(args.regions)
     gene_region = {g["gene"]: g["region_id"] for g in read_tsv(args.region_genes)}
     integrase = {r["region_id"]: r["integrase"] == "True" for r in read_tsv(args.integrase)}
+    att_on_trna = {}
+    if args.trna and Path(args.trna).is_file():
+        att_on_trna = {r["region_id"]: r.get("trna_dr_overlap") == "True"
+                       for r in read_tsv(args.trna)}
 
     ga = {acc: ga_cutoff(args.hmm, acc) for acc in TRANSLOCASE_ROLES}
     hits = []
@@ -199,11 +205,20 @@ def main():
         if genes:
             best_score = max(score[(genome, g)] for g in genes)
             best_len = max(length[(genome, g)] for g in genes)
-            if integrase.get(rid) and best_score >= ga_translocase:
-                rule = "traB"               # translocase at GA + a Tyr/Ser integrase
+            # Evidence that the region is an integrated element: a recombinase, or an att
+            # pair sitting on a tRNA. The att pair is accepted because it is the product of
+            # site-specific integration itself, not a proxy for it, and because a real
+            # recombinase can fall just outside the integrase search. SLP1 is the case in
+            # point: its 455 aa Tyr recombinase hits PF00589 at E = 1.9e-09 and clears the
+            # sequence gathering threshold (27.7 vs 27.1), but its best domain scores 24.8,
+            # and hmmsearch --cut_ga requires both, so integrase.tsv reports nothing for the
+            # region. The 94 bp repeat on tRNA-Tyr(gta) is the evidence that survives.
+            integrated = integrase.get(rid) or att_on_trna.get(rid)
+            if integrated and best_score >= ga_translocase:
+                rule = "traB"               # translocase at GA + evidence of integration
             elif genome in mollicute:
-                rule = "traE"               # Mollicute host: integrase not required
-            elif integrase.get(rid):
+                rule = "traE"               # Mollicute host: neither is required
+            elif integrated:
                 rule = "traB"               # sub-GA elsewhere: kept, but degenerate
             # degenerate: the domain is there, the protein is too short or too diverged
             degenerate = bool(rule) and (best_score < ga_translocase

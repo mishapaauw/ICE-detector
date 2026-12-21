@@ -11,10 +11,13 @@ genes themselves and then delineates the element without spots.
      relaxase   MOB relaxase (CONJScan)
      integrase  tyrosine or serine recombinase (Pfam, --cut_ga)
      oriT       oriT hit passing the E-value / profile-coverage filters
+     translocase  FtsK/SpoIIIE-family TraB/TraE passing the translocase filters
+                (only when --translocase-hmmsearch is given)
    Markers at most --seed-gap genes apart are clustered (single linkage). A
-   cluster is kept when it has a relaxase (enough on its own: phages do not
-   carry MOB relaxases), or >= --min-markers distinct marker types including
-   conj or oriT (conjugation genes alone can be a secretion system such as a
+   cluster is kept when it has a relaxase or a translocase (either is enough on
+   its own: phages do not carry MOB relaxases, and AICE/Mollicute elements have
+   no other marker to pair a translocase with), or >= --min-markers distinct
+   marker types including conj or oriT (conjugation genes alone can be a secretion system such as a
    VirB T4SS; integrase-only clusters are mostly prophages). The core of a candidate runs from its first to its last marker:
    the smallest the element can be.
 
@@ -72,6 +75,8 @@ MARKER_COLS = ["core_start", "core_end", "marker_types", "n_markers", "boundary_
                "spot_region_overlap"]
 GENE_COLS = ["region_id", "gene", "contig", "start", "stop", "strand", "family", "partition"]
 MOBILITY_TYPES = {"conj", "relaxase", "oriT"}
+# markers specific enough to seed a candidate on their own (see keep_cluster)
+SUFFICIENT_TYPES = {"relaxase", "translocase"}
 INTEGRASE = {"Tyr", "Ser"}
 
 
@@ -103,11 +108,54 @@ def cluster_markers(markers, gap):
 
 
 def keep_cluster(cluster, min_markers):
-    """A relaxase is enough on its own (phages do not carry MOB relaxases); otherwise
-    >= min_markers types including conj or oriT (conj alone can be a secretion
-    system, integrase alone is mostly a prophage)."""
+    """A relaxase or a translocase is enough on its own; otherwise >= min_markers types
+    including conj or oriT (conj alone can be a secretion system, integrase alone is
+    mostly a prophage).
+
+    A relaxase is sufficient because phages do not carry MOB relaxases. A translocase is
+    sufficient because it has already passed strict filters (no chromosomal FtsK alpha or
+    gamma domain, length and score), and because the elements it exists for cannot be
+    seeded any other way: AICEs and Mollicute ICEs carry no relaxase, no classical T4SS
+    and no recognised oriT, and their recombinase is a DDE transposase, which this
+    pipeline deliberately does not count as an integrase. Requiring a second marker type
+    would leave them with no seed at all.
+
+    A translocase next to a conj marker is the one exception: it neither qualifies the
+    cluster nor counts toward min_markers. The rule that a conjugation cluster needs a
+    second marker type exists because a T4SS on its own may be a secretion system, and an
+    FtsK/SpoIIIE translocase beside one is most often the host's own cell-division or
+    segregation machinery rather than an element's. Keeping it out of that count makes
+    translocase seeding strictly additive: it can only add clusters that no other marker
+    type could have seeded."""
     types = set().union(*(m[3] for m in cluster))
-    return "relaxase" in types or (len(types) >= min_markers and bool(types & MOBILITY_TYPES))
+    other = types - {"translocase"}
+    if "relaxase" in types:
+        return True
+    if "translocase" in types and "conj" not in other:
+        return True
+    return len(other) >= min_markers and bool(other & MOBILITY_TYPES)
+
+
+def translocase_markers(hmmsearch_dir, hmm, max_len, min_score):
+    """genome -> {gene} of FtsK-family translocases kept by the translocase filters.
+
+    Same rule as summarize_translocase.py, which is imported rather than reimplemented so
+    the seed and the evidence column can never disagree.
+    """
+    from summarize_integrase import read_domtbl
+    from summarize_translocase import TRANSLOCASE_ROLES, candidate_translocases, ga_cutoff
+    ga = {acc: ga_cutoff(hmm, acc) for acc in TRANSLOCASE_ROLES}
+    hits = []
+    for tbl in sorted(Path(hmmsearch_dir).glob("*.domtbl")):
+        for h in read_domtbl(tbl):
+            if h["accession"] in TRANSLOCASE_ROLES:
+                hits.append({"genome": tbl.stem, **h})
+    verdict, _, _ = candidate_translocases(hits, max_len, ga, min_score)
+    out = {}
+    for (genome, gene), reason in verdict.items():
+        if not reason:
+            out.setdefault(genome, set()).add(gene)
+    return out
 
 
 def orit_markers(nhmmscan_dir, hmm, max_evalue, min_cov):
@@ -239,8 +287,12 @@ def snap_out(genes, start, end):
 
 # --- per genome -------------------------------------------------------------------------------
 
-def candidates_for_genome(genome, genes, contigs, circular, mobility, orits, trnas, args):
-    """Delineated candidates of one genome: list of dicts (internal fields included)."""
+def candidates_for_genome(genome, genes, contigs, circular, mobility, orits, trnas, args,
+                          translocases=()):
+    """Delineated candidates of one genome: list of dicts (internal fields included).
+
+    translocases: genes of this genome that passed the translocase filters, used as an
+    extra marker type (empty when no translocase search was given)."""
     host = max(contigs, key=lambda c: len(contigs[c]))
     host_gc_arr, host_acgt = counts(contigs[host])
     host_gc = int(host_gc_arr.sum()) / int(host_acgt.sum())
@@ -256,6 +308,8 @@ def candidates_for_genome(genome, genes, contigs, circular, mobility, orits, trn
         markers = []
         for k, g in enumerate(cgenes):
             types = marker_type(mobility.get(g["gene"], ()))
+            if g["gene"] in translocases:
+                types = types | {"translocase"}
             if types:
                 markers.append((k, int(g["start"]), int(g["stop"]), types))
         for c, s, e in orits.get(genome, []):
@@ -361,6 +415,14 @@ def main():
     ap.add_argument("--macsyfinder", required=True, help="MacSyFinder output (<genome>/<contig>/)")
     ap.add_argument("--integrase", required=True, help="folder with <genome>.domtbl")
     ap.add_argument("--nhmmscan", required=True, help="folder with <genome>.tbl (oriT)")
+    ap.add_argument("--translocase-hmmsearch",
+                    help="folder with <genome>.domtbl (detect_translocase.sh); without it "
+                         "no translocase markers are used")
+    ap.add_argument("--translocase-hmm", help="db/pfam/translocase.hmm (for the GA cutoffs)")
+    ap.add_argument("--translocase-max-len", type=int, default=900,
+                    help="maximum translocase protein length in aa (default: 900)")
+    ap.add_argument("--translocase-min-score", type=float, default=20.0,
+                    help="minimum PF01580 score (default: 20)")
     ap.add_argument("--orit-hmm", required=True)
     ap.add_argument("--orit-max-evalue", type=float, default=0.01)
     ap.add_argument("--orit-min-cov", type=float, default=0.7)
@@ -402,6 +464,11 @@ def main():
     genome_paths, circular = read_fasta_list(args.fasta_list)
     mobility = mobility_genes(args.macsyfinder, args.integrase)
     orits = orit_markers(args.nhmmscan, args.orit_hmm, args.orit_max_evalue, args.orit_min_cov)
+    translocases = {}
+    if (args.translocase_hmmsearch and args.translocase_hmm
+            and Path(args.translocase_hmmsearch).is_dir()):   # absent with --skip-hmmsearch
+        translocases = translocase_markers(args.translocase_hmmsearch, args.translocase_hmm,
+                                           args.translocase_max_len, args.translocase_min_score)
     trnas = {}
     for t in read_tsv(args.trnas):
         trnas.setdefault(t["genome"], {}).setdefault(t["contig"], []).append(t)
@@ -413,7 +480,8 @@ def main():
                    for rec in SeqIO.parse(genome_paths[genome], "fasta")}
         seqs[genome] = contigs
         found = candidates_for_genome(genome, genes, contigs, circular, mobility.get(genome, {}),
-                                      orits, trnas.get(genome, {}), args)
+                                      orits, trnas.get(genome, {}), args,
+                                      translocases=translocases.get(genome, ()))
         print(f"{genome}: {len(found)} marker candidates", flush=True)
         cands += found
     genomes_with_element(cands)

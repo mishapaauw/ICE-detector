@@ -1335,3 +1335,88 @@ def test_the_waiver_lets_a_single_orit_region_through_the_candidate_filter(tmp_p
     cand = pd.read_csv(res / "final" / "ice_candidates.tsv", sep="\t")
     assert list(cand["region_id"]) == ["R_orit"]
     assert int(cand["evidence_count"].iloc[0]) == 1
+
+
+# --- translocase as a marker-mode seed -------------------------------------------------
+
+def test_a_translocase_cluster_is_kept_on_its_own():
+    """AICEs and Mollicute ICEs have no second marker type to pair it with."""
+    assert fmr.keep_cluster([(0, 1, 100, {"translocase"})], min_markers=2)
+
+
+def test_an_integrase_or_conj_cluster_still_needs_a_second_marker_type():
+    assert not fmr.keep_cluster([(0, 1, 100, {"integrase"})], min_markers=2)
+    assert not fmr.keep_cluster([(0, 1, 100, {"conj"})], min_markers=2)
+    assert fmr.keep_cluster(
+        [(0, 1, 100, {"conj"}), (1, 200, 300, {"integrase"})], min_markers=2)
+
+
+def test_translocase_markers_applies_the_same_filters_as_the_evidence_step(tmp_path):
+    """A kept TraE, a chromosomal FtsK (alpha domain) and a sub-floor hit."""
+    hmm = tmp_path / "translocase.hmm"
+    hmm.write_text("".join(
+        f"ACC   {acc}.1\nGA    24.0 24.0;\n" for acc in ("PF01580", "PF09397", "PF17854")))
+    d = tmp_path / "hmmsearch"
+    d.mkdir()
+    def line(gene, acc, score, seq_len=600):
+        """One --domtblout row; read_domtbl needs fields 0,2,3,4,5,6,7,12,15,16."""
+        f = ["-"] * 23
+        f[0], f[2], f[3], f[4], f[5] = gene, str(seq_len), acc, acc + ".1", "200"
+        f[6], f[7], f[12] = "1e-9", str(score), "1e-9"
+        f[15], f[16] = "1", "200"
+        return " ".join(f)
+    (d / "g1.domtbl").write_text("\n".join([
+        line("traE", "PF01580", 21.0),                      # kept: above the 20 floor
+        line("ftsK", "PF01580", 300.0, seq_len=800),
+        line("ftsK", "PF17854", 60.0, seq_len=800),         # chromosomal architecture
+        line("weak", "PF01580", 17.4),                       # below the floor
+    ]) + "\n")
+    got = fmr.translocase_markers(d, hmm, max_len=900, min_score=20.0)
+    assert got == {"g1": {"traE"}}
+
+
+def test_an_att_pair_on_a_trna_stands_in_for_the_integrase_in_the_trab_rule(tmp_path):
+    """SLP1's region has a 94 bp repeat on tRNA-Tyr and no detectable recombinase."""
+    hmm = tmp_path / "translocase.hmm"
+    hmm.write_text("".join(
+        f"ACC   {acc}.1\nGA    24.0 24.0;\n" for acc in ("PF01580", "PF09397", "PF17854")))
+    def tsv(name, rows):
+        path = tmp_path / name
+        pd.DataFrame(rows).to_csv(path, sep="\t", index=False)
+        return path
+    regions = tsv("regions.tsv", [{"region_id": "R1", "genome": "g", "contig": "c",
+                                   "start": 1, "end": 20000, "length": 20000}])
+    rgenes = tsv("region_genes.tsv", [{"region_id": "R1", "gene": "traB", "contig": "c",
+                                       "start": 100, "stop": 2000, "strand": "+",
+                                       "family": "f", "partition": "cloud"}])
+    integ = tsv("integrase.tsv", [{"region_id": "R1", "integrase": False,
+                                   "integrase_types": "", "n_integrases": 0}])
+    gc = tsv("gc.tsv", [{"region_id": "R1", "region_gc": 0.72, "genome_gc": 0.72}])
+    contigs = tsv("input_contigs.tsv", [{"genome": "g", "contig": "c", "length": 8_000_000}])
+    hs = tmp_path / "hmmsearch"
+    hs.mkdir()
+    f = ["-"] * 23
+    f[0], f[2], f[3], f[4], f[5] = "traB", "650", "PF01580", "PF01580.1", "200"
+    f[6], f[7], f[12] = "1e-30", "120.0", "1e-30"
+    f[15], f[16] = "1", "200"
+    (hs / "g.domtbl").write_text(" ".join(f) + "\n")
+
+    def run(trna_rows):
+        out = tmp_path / f"out{len(list(tmp_path.glob('out*')))}"
+        trna = tsv(f"trna{out.name}.tsv", trna_rows)
+        argv = sys.argv
+        sys.argv = ["summarize_translocase.py", "--regions", str(regions),
+                    "--region-genes", str(rgenes), "--hmmsearch", str(hs),
+                    "--integrase", str(integ), "--gc", str(gc),
+                    "--input-contigs", str(contigs), "--hmm", str(hmm),
+                    "--trna", str(trna), "-o", str(out)]
+        try:
+            summarize_translocase.main()
+        finally:
+            sys.argv = argv
+        return pd.read_csv(out / "translocase.tsv", sep="\t").iloc[0]
+
+    with_att = run([{"region_id": "R1", "trna_adjacent": True, "trna_dr_overlap": True}])
+    assert bool(with_att["translocase"]) and with_att["translocase_rule"] == "traB"
+    without = run([{"region_id": "R1", "trna_adjacent": True, "trna_dr_overlap": False}])
+    assert not bool(without["translocase"])        # no integrase, no att, not a Mollicute
