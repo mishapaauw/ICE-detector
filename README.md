@@ -344,18 +344,21 @@ scored on reciprocal overlap with the published coordinates and on how far the b
 differ. Sensitivity and boundary accuracy only -- the comparator genomes are not verified
 negatives, so no precision is computed.
 
-Result over 47 species groups (64 scored elements, 59 min):
+Result over 47 species groups (71 scored elements):
 
 | | |
 |---|---|
-| Reciprocal hit (>= 50% both ways) | **41/64 (64%)** |
-| Found at all (>= 10% or >= 1 kb overlap) | 56/64 (88%) |
-| Median \|Δstart\| / \|Δend\| of hits | **310 bp / 379 bp** |
-| Best by element size | 20-100 kb: 27/32 (84%); < 20 kb: 2/9 |
-| Best boundary signal | both edges from a direct repeat: 6/7, median jaccard 1.00 |
+| Reciprocal hit (>= 50% both ways) | **50/71 (70%)** |
+| Found at all (>= 10% or >= 1 kb overlap) | 59/71 (83%) |
+| Median \|Δstart\| / \|Δend\| of hits | **346 bp / 379 bp** |
+| Best by element size | 50-100 kb: 18/20 (90%); > 100 kb: 17/23 (74%); < 20 kb: 3/9 |
+| Best boundary signal | both edges from a direct repeat: 6/6, median jaccard 1.00 |
+| Spot-mode calls | 38/42 (90%) hit; marker-mode calls 12/17 (71%) |
 
-Boundary errors (merged, split, truncated: 12) outnumber detection failures (5). The
-known weaknesses are listed in [Limitations](#limitations) and analysed in `docs/benchmark.md`.
+Of the 21 non-hits, 8 are not detected at all and 7 are delineated well but dropped by the
+mobility filter; boundary errors account for 5 (merged 1, split 1, partial 3), down from 12
+before tandem arrays were split and region edges trimmed to their attachment site. The known
+weaknesses are listed in [Limitations](#limitations) and analysed in `docs/benchmark.md`.
 
 ```bash
 python scripts/benchmark/make_ground_truth.py
@@ -377,28 +380,33 @@ python scripts/benchmark/score_species.py 1423_Bacillus_subtilis
   Neighbouring RGPs are merged by gene distance only, so two separate elements
   that sit within `--merge-gap` genes of each other, with no tRNA between them,
   also end up in one region (check `rgp_ids`).
-- **AICEs are not detected (to do).** Actinomycete ICEs transfer double-stranded DNA with
-  an FtsK/SpoIIIE translocase (TraB) instead of a T4SS + relaxase, so none of the three
-  mobility markers can fire. In the benchmark, pSE211 was delineated at jaccard 0.97 and then
-  dropped for having no mobility marker, and SLP1 was not delineated at all. A TraB/FtsK HMM
-  as a fourth mobility marker would cover both.
-- **The mobility filter loses well-delineated elements.** Five benchmark elements were
+- **AICEs are detectable but still not recovered.** Actinomycete ICEs transfer
+  double-stranded DNA with an FtsK/SpoIIIE translocase (TraB) instead of a T4SS + relaxase,
+  so the translocase is now a mobility marker of its own. It recovers 2 of the 4
+  *M. hominis* ICEs, whose TraE is found as a degenerate hit, but neither benchmark AICE:
+  SLP1 has no region overlapping it at all, and pSE211's region holds a 726 aa FtsK-family
+  protein scoring 17.4 bits, below both Pfam's gathering threshold (24) and our floor (20).
+  Lowering that floor would admit ~51 further in-region proteins across 11 species, mostly
+  in hosts with no TraB or TraE; separating those needs host taxonomy, which the pipeline
+  is not given.
+- **The mobility filter loses well-delineated elements.** Seven benchmark elements were
   delineated at jaccard 0.53-0.97 and kept out of `ice_candidates.tsv` because their region
-  carries no recognised T4SS, relaxase or oriT (`category = none`). Recall is limited by the
-  profiles, not by the delineation; `all_regions.tsv` is where such elements can still be found.
-- **Elements under ~20 kb are usually swallowed** by the larger region they sit in (benchmark:
-  2 of 9 hit). This is the same problem as tandem elements seen from the other side, and it is
-  why IMEs score worst (1 of 3).
-- **Tandem elements are not split (to do).** Where several ICEs sit next to each
-  other, they are reported as one region. In the benchmark, the three tandem ICEs
-  of *Bordetella petrii* (ICE-GI1/GI2/GI3, 1,083,989–1,595,651, GI2 and GI3 abutting
-  within 18 bp) all land in a single 569 kb RGP: each element is fully contained,
-  so the sequence is recovered, but not one boundary is right. Marker mode
-  delineates two of the three well, yet `combine_modes.py` drops those regions
-  because they overlap the spot candidate by more than 50%, so the coarse call is
-  what gets reported. Splitting tandem elements — and letting a better-delineated
-  marker region win over a much larger spot region — is the main open problem.
-  See `docs/benchmark.md`.
+  carries no recognised T4SS, relaxase, oriT or translocase (`category = none`). With
+  boundary errors largely fixed, this is now the second-largest cause of lost hits after
+  outright non-detection. Recall is limited by the profiles, not by the delineation;
+  `all_regions.tsv` is where such elements can still be found.
+- **Elements under ~20 kb are usually swallowed** by the larger region they sit in
+  (benchmark: 3 of 9 hit, against 18 of 20 for 50-100 kb elements). Splitting and att-trimming
+  help only where an integration site or an att copy is detectable inside the region.
+- **Tandem elements are split, but only on evidence.** Where several ICEs sit next to each
+  other they used to be reported as one region: the three tandem ICEs of *Bordetella petrii*
+  (ICE-GI1/GI2/GI3, 1,083,989–1,595,651, GI2 and GI3 abutting within 18 bp) all landed in a
+  single 569 kb RGP, fully contained but with no boundary right. A region holding two or
+  more module-bearing marker cores is now cut at internal integration sites, and all four
+  *B. petrii* ICEs are hits (jaccard 0.82–1.00). The cut needs a tRNA with a nearby
+  integrase, or an att copy found from one, so an array whose junctions carry neither is
+  still reported as one region — and a region with only one module-bearing core is never
+  split. See `docs/benchmark.md`.
 - Marker mode does not report conjugation systems without a relaxase, and
   without a relaxase it needs two marker types (see above); spot mode still
   reports such regions. A relaxase-only core is one gene: unless a
