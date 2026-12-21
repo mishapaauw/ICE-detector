@@ -382,20 +382,19 @@ scored on reciprocal overlap with the published coordinates and on how far the b
 differ. Sensitivity and boundary accuracy only -- the comparator genomes are not verified
 negatives, so no precision is computed.
 
-Result over 47 species groups (71 scored elements):
+Result over 49 species groups (73 scored elements):
 
 | | |
 |---|---|
-| Reciprocal hit (>= 50% both ways) | **50/71 (70%)** |
-| Found at all (>= 10% or >= 1 kb overlap) | 59/71 (83%) |
-| Median \|Δstart\| / \|Δend\| of hits | **346 bp / 379 bp** |
-| Best by element size | 50-100 kb: 18/20 (90%); > 100 kb: 17/23 (74%); < 20 kb: 3/9 |
-| Best boundary signal | both edges from a direct repeat: 6/6, median jaccard 1.00 |
-| Spot-mode calls | 38/42 (90%) hit; marker-mode calls 12/17 (71%) |
+| Reciprocal hit (>= 50% both ways) | **55/73 (75%)** |
+| Found at all (>= 10% or >= 1 kb overlap) | 64/73 (88%) |
+| Median \|Δstart\| / \|Δend\| of hits | **407 bp / 334 bp** |
+| Best by element size | 50-100 kb: 20/22 (91%); > 100 kb: 17/23 (74%); < 20 kb: 4/9 |
+| Best boundary signal | both edges from a direct repeat: median jaccard 1.00 |
+| Spot-mode calls | 42/46 (91%) hit; marker-mode calls 13/18 (72%) |
 
-Of the 21 non-hits, 8 are not detected at all and 7 are delineated well but dropped by the
-mobility filter; boundary errors account for 5 (merged 1, split 1, partial 3), down from 12
-before tandem arrays were split and region edges trimmed to their attachment site. The known
+Of the 18 non-hits, 10 are the *Mesorhizobium* symbiosis islands and 3 are the
+*M. agalactiae* ICEA copies; outside those two genera the tool misses 5 elements. The known
 weaknesses are listed in [Limitations](#limitations) and analysed in `docs/benchmark.md`.
 
 ```bash
@@ -448,15 +447,22 @@ probable prophages.
   Neighbouring RGPs are merged by gene distance only, so two separate elements
   that sit within `--merge-gap` genes of each other, with no tRNA between them,
   also end up in one region (check `rgp_ids`).
-- **AICEs are detectable but still not recovered.** Actinomycete ICEs transfer
-  double-stranded DNA with an FtsK/SpoIIIE translocase (TraB) instead of a T4SS + relaxase,
-  so the translocase is now a mobility marker of its own. It recovers 2 of the 4
-  *M. hominis* ICEs, whose TraE is found as a degenerate hit, but neither benchmark AICE:
-  SLP1 has no region overlapping it at all, and pSE211's region holds a 726 aa FtsK-family
-  protein scoring 17.4 bits, below both Pfam's gathering threshold (24) and our floor (20).
-  Lowering that floor would admit ~51 further in-region proteins across 11 species, mostly
-  in hosts with no TraB or TraE; separating those needs host taxonomy, which the pipeline
-  is not given.
+- **Mollicute genomes are annotated with the wrong genetic code.** Mollicutes use
+  translation table 4 (UGA = Trp), and both pyrodigal and PPanGGOLiN default to table 11, so
+  every UGA truncates a gene. On *M. agalactiae* that gives 1,728 genes of median 101 aa at
+  68.7% coding density, against 831 of median 301 aa at 88.9% with table 4 — the proteome is
+  split roughly in half. This is why its three ICEA elements are missed: their TraE
+  translocases are found, one per element, but each is a 52 aa fragment, so the marker core
+  is a single gene and falls under `--min-orfs`. Coding density picks the right table without
+  any taxonomy, so annotating with both and keeping the denser result would fix it.
+- **AICEs: SLP1 is recovered, pSE211 is not.** Actinomycete ICEs transfer
+  Actinomycete ICEs transfer double-stranded DNA with an FtsK/SpoIIIE translocase (TraB)
+  instead of a T4SS + relaxase. SLP1 is now a hit at jaccard 0.99, which took three things
+  together: marker mode seeding on a translocase, the TraB rule accepting an att pair on a
+  tRNA in place of a recombinase, and `--min-evidence` waived for a lone translocase.
+  pSE211 is still filtered out — its 726 aa TraB scores 17.4 bits, below both Pfam's
+  gathering threshold (24) and our floor (20), and lowering that floor would admit ~51
+  further in-region proteins across 11 species in hosts with no TraB at all.
 - **The mobility filter loses well-delineated elements.** Seven benchmark elements were
   delineated at jaccard 0.53-0.97 and kept out of `ice_candidates.tsv`; three of them
   (ICE-DQ, ICEHo35-II, ICEHo4235-II) are recovered by the `--min-evidence` waiver above,
