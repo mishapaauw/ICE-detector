@@ -53,7 +53,6 @@ Limitation: clusters are not joined across the origin of a circular contig.
 """
 import argparse
 import bisect
-import sys
 from pathlib import Path
 
 import Bio
@@ -458,7 +457,10 @@ def main():
         })
         gene_rows += [{"region_id": rid, **{k: g[k] for k in GENE_COLS[1:]}} for g in c["genes"]]
     if not rows:
-        sys.exit("No marker candidates.")
+        # No mobility gene clusters in this genome set (e.g. minimal genomes such as
+        # Mycoplasma). That is a valid answer, not an error: write the empty tables so the
+        # rest of the pipeline runs and `combined/` still reports the spot-mode candidates.
+        print("No marker candidates: writing empty tables.")
 
     write_tsv(out / "regions.tsv", rows, REGION_COLS + MARKER_COLS)
     write_tsv(out / "region_genes.tsv", gene_rows, GENE_COLS)

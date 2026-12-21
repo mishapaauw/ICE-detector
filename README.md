@@ -36,6 +36,25 @@ Approach (after Cury et al. 2017 and Ares-Arroyo et al. 2026; see [References](#
    PPanGGOLiN sometimes lets an RGP run past it into flanking host genes that are
    variable in the genome set (in the test set, adding one genome made an RGP run
    15.6 kb past a tRNA-Arg).
+   In `--mode both`, a spot region that covers a **tandem array** of elements is
+   then **split at its integration sites** (`split_regions.py`). A pangenome spot
+   is one locus, so elements integrated next to each other land in a single
+   region: in *Bordetella petrii* one 569 kb RGP covers ICE-GI1, GI2 and GI3 and
+   matches none of them. A region qualifies when it holds at least
+   `--split-min-cores` (2) marker-mode cores that carry a mobility marker of their
+   own, and is cut at an internal tRNA/tmRNA with an integrase within
+   `--split-integrase-dist` (10 kb), and at copies of the **attachment site**
+   found from such a tRNA (the junction att of tandem elements is shared, so the
+   pair search below cannot see it; up to 2 mismatches are allowed). Children are
+   `<region>_S1`, `_S2`, ... with `split_from`/`split_by`; one without a mobility
+   module of its own then fails the mobility filter and never becomes a candidate.
+   A region whose edges are **asymmetric** is finally **trimmed to its att site**
+   (`refine_edges.py`): the short repeat at an edge that has an integrase within
+   `--refine-integrase-dist` (500 bp) is looked up again inside the region, and
+   the far edge is pulled in to that copy. It can only shrink a region, and never
+   removes its T4SS or relaxase. In the benchmark this recovered ICE-GI6's
+   published start to the base, removing 140,387 bp.
+
    Each region with at least `--min-orfs` genes (counted after merging) is scored for:
    - a **conjugation system** (T4SS): MacSyFinder + CONJScan, chromosome models
    - a **relaxase** (MOB families, from the same CONJScan run)
@@ -53,6 +72,17 @@ Approach (after Cury et al. 2017 and Ares-Arroyo et al. 2026; see [References](#
      same-strand repeat of ≥ 15 bp that occurs only at these two places in the
      genome. When found, the DR pair gives a refined element boundary
      (`element_start`/`element_end`)
+   - a **DNA translocase** (FtsK/SpoIIIE family, Pfam PF01580): the motor of
+     actinomycete ICEs (AICEs, e.g. SLP1) and of Mycoplasma/Mollicute ICEs, which
+     carry no T4SS, relaxase or oriT at all. Chromosomal FtsK is essential and
+     carries PF01580 too, so a protein counts only when it lacks the
+     FtsK-specific alpha (PF17854) and gamma (PF09397) domains and is at most 900 aa
+     (`--translocase-max-len`; AICE TraB is 700-850 aa). This search runs at its own
+     threshold (`detect_translocase.sh`, E <= 1e-3, score >= 20) because the TraE of
+     Mollicute ICEs scores 20-22 bits, just below Pfam's gathering threshold of 24;
+     such a hit, or a protein under 300 aa, is reported as **degenerate**
+     (`dTraB`/`dTraE` in `mobility_genes`): the domain is there but the protein is
+     too short or too diverged to be an intact motor
    - a **tRNA/tmRNA at a region end**: many ICEs integrate into the 3' end of a
      tRNA or tmRNA gene. tRNAs are predicted with ARAGORN (pyaragorn); a region
      counts when a tRNA lies within 1 kb (`--trna-dist`) of either end, or
@@ -69,7 +99,7 @@ Approach (after Cury et al. 2017 and Ares-Arroyo et al. 2026; see [References](#
    | `ICE_noOriT` | not found | yes | complete |
    | `dICE_noOriT` | not found | yes | decayed |
    | `IME_noOriT` | not found | yes | none |
-   | `other` | any other combination (e.g. conjugation system without relaxase); see `mobility_genes` | | |
+   | `other` | any other combination (e.g. conjugation system without relaxase, or a DNA translocase on its own: AICEs and Mollicute ICEs have no relaxase/T4SS/oriT); see `mobility_genes` | | |
    | `none` | no | no | none |
 
    The `_noOriT` categories exist because the oriT profiles only cover known oriT
@@ -124,7 +154,7 @@ The final result is `results/test/combined/ice_candidates.tsv` (see [Output](#ou
 | `--extend-gap` | 3 | extend region edges over a relaxase / conjugation / integrase gene at most this many genes outside the edge; 0 = off |
 | `--trim-gap` | 3 | cut a region back to an inner tRNA/tmRNA that has a Tyr/Ser integrase at most this many genes inside it; 0 = off |
 | `--max-contig-frac` | 0.9 | drop regions that cover at least this fraction of their contig (whole plasmids) |
-| `--min-evidence` | 2 | minimum evidence count (of 7) for `ice_candidates.tsv` |
+| `--min-evidence` | 2 | minimum evidence count (of 8) for `ice_candidates.tsv` |
 | `--orit-min-cov` | 0.7 | an oriT hit must cover this fraction of its HMM profile |
 | `--orit-max-evalue` | 0.01 | maximum E-value of an oriT hit |
 | `--gc-flank` | 35000 | bp up- and downstream used for flank GC |

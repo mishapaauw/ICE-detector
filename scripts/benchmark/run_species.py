@@ -11,6 +11,7 @@ the group's run_mode and otherwise shipped defaults, so the benchmark measures t
 it is released. Group definitions come from results/benchmark/groups.tsv (make_groups.py).
 """
 import argparse
+import shutil
 import subprocess
 import sys
 import time
@@ -78,6 +79,10 @@ def main():
         print(f"[run_species] dry run: would link {group['n_genomes']} genomes into {indir}")
         return
 
+    if args.force and rundir.exists():
+        # `ppanggolin all -f` can fail on a directory that holds output of an interrupted
+        # run ("gene family has not been associated to a partition"), so start clean.
+        shutil.rmtree(rundir)
     link_inputs(group, indir)
     started = datetime.now(timezone.utc)
     t0 = time.monotonic()

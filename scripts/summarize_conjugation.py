@@ -105,6 +105,11 @@ def summarize(regions, hits, min_frac):
     return rows
 
 
+CONJ_COLS = ["region_id", "conj_system", "conj_systems", "dconj_system", "dconj_systems",
+             "relaxase", "relaxase_types", "t4cp", "virb4", "n_conj_hits"]
+HIT_COLS = ["hit_id", "gene", "gene_name", "model", "sys_id", "region_id", "rgp"]
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -125,8 +130,8 @@ def main():
     hits = load_hits(args.macsyfinder, region_of, gene_to_rgp(args.tables))
     rows = summarize(regions, hits, args.min_frac)
 
-    write_tsv(out / "conjugation_hits.tsv", hits, list(hits[0]) if hits else ["hit_id"])
-    write_tsv(out / "conjugation.tsv", rows, list(rows[0]))
+    write_tsv(out / "conjugation_hits.tsv", hits, list(hits[0]) if hits else HIT_COLS)
+    write_tsv(out / "conjugation.tsv", rows, list(rows[0]) if rows else CONJ_COLS)
     write_versions(out / "versions.txt", min_frac=args.min_frac,
                    seed="not applicable (deterministic)")
     append_upstream_versions(out / "versions.txt", Path(args.macsyfinder).parent)

@@ -32,7 +32,8 @@ HIT_FIELDS = ["table", "iceberg_id", "name", "type", "family", "focal_accession"
               "cand_length", "overlap_bp", "frac_truth", "frac_cand", "jaccard",
               "delta_start", "delta_end", "delta_start_element", "delta_end_element",
               "n_overlapping", "union_start", "union_end", "union_frac_truth",
-              "category", "evidence_count", "mobility_genes", "n_orfs", "spot_id",
+              "category", "evidence_count", "mobility_genes", "translocase_rule",
+              "translocase_degenerate", "n_orfs", "spot_id",
               "boundary_left", "boundary_right", "dr_length", "trna_name", "trna_dist",
               "integrase_types", "relaxase_types", "conj_systems", "orit_profiles"]
 MISS_FIELDS = ["iceberg_id", "name", "focal_accession", "contig", "truth_start", "truth_end",
@@ -48,7 +49,8 @@ SUMMARY_FIELDS = ["group_id", "species", "n_genomes", "n_focal", "n_comparators"
                   "median_abs_delta_end_element", "n_candidates_focal",
                   "n_candidates_comparators", "n_candidates_total",
                   "run_commit", "run_dirty"] + GIT_FIELDS
-EVIDENCE_COLS = ["t4ss", "relaxase", "orit", "integrase", "trna", "gc_atypical", "dr"]
+EVIDENCE_COLS = ["t4ss", "relaxase", "orit", "translocase", "integrase", "trna",
+                 "gc_atypical", "dr"]
 
 
 def segments(row):
@@ -91,7 +93,11 @@ def score_element(truth, candidates):
             scored.append((stats, c, segs))
     if not scored:
         return None, [], None
-    scored.sort(key=lambda t: (t[0]["overlap_bp"], t[0]["jaccard"]), reverse=True)
+    # Rank by the hit rule first, then by jaccard: ranking by raw overlap_bp would always
+    # pick the region that merely swallows the element (a 569 kb spot region over a 143 kb
+    # ICE) over the one that actually corresponds to it, and since hit/partial are read off
+    # the selected candidate, an element with a qualifying candidate was scored as a miss.
+    scored.sort(key=lambda t: (t[0]["hit"], t[0]["jaccard"], t[0]["overlap_bp"]), reverse=True)
     overlapping = [(s, e) for _, _, segs in scored for s, e in segs]
     return scored[0], scored, union_span(overlapping)
 
@@ -116,7 +122,10 @@ def element_row(table, truth, best, scored, union):
         "cand_start": c["start"], "cand_end": c["end"],
         "cand_length": int(c["end"]) - int(c["start"]) + 1,
         "category": c.get("category", ""), "evidence_count": c.get("evidence_count", ""),
-        "mobility_genes": c.get("mobility_genes", ""), "n_orfs": c.get("n_orfs", ""),
+        "mobility_genes": c.get("mobility_genes", ""),
+        "translocase_rule": c.get("translocase_rule", ""),
+        "translocase_degenerate": c.get("translocase_degenerate", ""),
+        "n_orfs": c.get("n_orfs", ""),
         "spot_id": c.get("spot_id", ""), "boundary_left": c.get("boundary_left", ""),
         "boundary_right": c.get("boundary_right", ""), "dr_length": c.get("dr_length", ""),
         "trna_name": c.get("trna_name", ""), "trna_dist": c.get("trna_dist", ""),
@@ -238,7 +247,8 @@ def main():
                       f"  dend {cand_row.get('delta_end', ''):+}")
         print(f"[score] {mark} {t['iceberg_id']:>6} {t['name'][:28]:<28} "
               f"jaccard {cand_row['jaccard']:<6}{deltas}  "
-              f"{cand_row.get('category', '-')} ({cand_row.get('evidence_count', '-')}/7)")
+              f"{cand_row.get('category', '-')} "
+              f"({cand_row.get('evidence_count', '-')}/{len(EVIDENCE_COLS)})")
 
     cand_rows = [h for h in hits if h["table"] == "candidates"]
     region_rows = [h for h in hits if h["table"] == "all_regions"]

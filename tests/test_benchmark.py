@@ -204,3 +204,36 @@ def test_committed_accession_map_covers_the_known_multi_contig_cases():
     m = bc.load_accession_map()
     assert m[("NC_014923.1", "GCA_000185905.1")] == "CP002447.1"
     assert m[("NC_003888.3", "GCA_000203835.1")] == "AL645882.2"
+
+
+# --- best-match ranking (tandem elements) ---------------------------------------------
+
+def _cand(rid, start, end, **kw):
+    c = {"region_id": rid, "genome": "g", "contig": "c", "start": str(start), "end": str(end),
+         "category": "ICE", "evidence_count": "5", "source": "spots"}
+    c.update({k: str(v) for k, v in kw.items()})
+    return c
+
+
+def test_a_matching_candidate_outranks_one_that_merely_swallows_the_element():
+    """B. petrii: a 569 kb spot region covers ICE-GI2 whole, but a 247 kb marker candidate
+    is the one that corresponds to it. Ranking by raw overlap_bp picked the big region and
+    scored the element as a partial, hiding a genuine hit."""
+    truth = {"coord_start": 1350129, "coord_end": 1493558}
+    swallow = _cand("RGP_0", 1026708, 1595424)
+    match = _cand("MRK_3", 1368587, 1562633, source="markers")
+    best, scored, _ = score_element(truth, [swallow, match])
+    assert best[1]["region_id"] == "MRK_3"
+    assert best[0]["hit"] is True
+    assert len(scored) == 2                      # both still reported as overlapping
+    # the swallowing region on its own is only a partial
+    only_big, _, _ = score_element(truth, [swallow])
+    assert only_big[0]["hit"] is False and only_big[0]["partial"] is True
+
+
+def test_ranking_falls_back_to_jaccard_when_nothing_hits():
+    truth = {"coord_start": 1000, "coord_end": 2000}
+    near = _cand("A", 1500, 2600)                # jaccard 0.31
+    far = _cand("B", 1, 1200)                    # jaccard 0.08
+    best, _, _ = score_element(truth, [far, near])
+    assert best[1]["region_id"] == "A" and best[0]["hit"] is False

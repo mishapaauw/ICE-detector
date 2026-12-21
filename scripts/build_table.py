@@ -48,21 +48,31 @@ import pandas as pd
 
 from common import write_versions
 
-EVIDENCE = ["t4ss", "relaxase", "orit", "integrase", "trna", "gc_atypical", "dr"]
+EVIDENCE = ["t4ss", "relaxase", "orit", "translocase", "integrase", "trna", "gc_atypical",
+            "dr"]
 CATEGORY_ORDER = {"ICE": 0, "dICE": 1, "IME": 2, "iOriT": 3, "ICE_noOriT": 4,
                   "dICE_noOriT": 5, "IME_noOriT": 6, "other": 7, "none": 8}
 
 
 def mobility_genes(row):
     dconj = row["dconj_system"] and not row["t4ss"]
+    # TraB (AICE) / TraE (Mollicute ICE) DNA translocase; "d" = degenerate (the domain is
+    # there but the protein is too short or too diverged to be an intact motor)
+    tl = row.get("translocase_rule", "") if row.get("translocase") else ""
+    tl_name = ("d" if row.get("translocase_degenerate") else "") + tl.replace("tra", "Tra") \
+        if tl else ""
     found = [("T4SS", row["t4ss"]), ("dCONJ", dconj),
-             ("MOB", row["relaxase"]), ("oriT", row["orit"])]
+             ("MOB", row["relaxase"]), ("oriT", row["orit"]), (tl_name, bool(tl))]
     return "+".join(name for name, present in found if present) or "-"
 
 
 def classify(row):
     t4ss, relaxase, orit = row["t4ss"], row["relaxase"], row["orit"]
     dconj = row["dconj_system"] and not t4ss
+    if row.get("translocase") and not (relaxase or t4ss or dconj or orit):
+        # TraB/TraE elements (AICEs, Mollicute ICEs) carry no relaxase, T4SS or oriT at
+        # all; they are reported as `other`, with the translocase in mobility_genes
+        return "other"
     if relaxase:
         base = "ICE" if t4ss else "dICE" if dconj else "IME"
         return base if orit else f"{base}_noOriT"
@@ -111,21 +121,25 @@ def main():
     dr = pd.read_csv(res / "dr" / "dr.tsv", sep="\t")
     integ = pd.read_csv(res / "integrase" / "integrase.tsv", sep="\t")
     trna = pd.read_csv(res / "trna" / "trna.tsv", sep="\t")
+    transloc = pd.read_csv(res / "translocase" / "translocase.tsv", sep="\t")
 
     df = (regions.merge(conj, on="region_id", how="left", validate="1:1")
                  .merge(orit, on="region_id", how="left", validate="1:1")
                  .merge(gc, on="region_id", how="left", validate="1:1")
                  .merge(dr, on="region_id", how="left", validate="1:1")
                  .merge(integ, on="region_id", how="left", validate="1:1")
-                 .merge(trna, on="region_id", how="left", validate="1:1"))
+                 .merge(trna, on="region_id", how="left", validate="1:1")
+                 .merge(transloc, on="region_id", how="left", validate="1:1"))
     if len(df) != len(regions):
         sys.exit("Region tables do not match; re-run upstream steps.")
 
     df = df.rename(columns={"conj_system": "t4ss"})
     df = df.rename(columns={"trna_adjacent": "trna"})
     for col in ("t4ss", "dconj_system", "relaxase", "orit", "t4cp", "virb4", "dr",
-                "integrase", "dde_transposase", "trna", "trna_dr_overlap"):
+                "integrase", "dde_transposase", "trna", "trna_dr_overlap",
+                "translocase", "translocase_degenerate"):
         df[col] = df[col].fillna(False).astype(bool)
+    df["translocase_rule"] = df["translocase_rule"].fillna("")
     df["gc_atypical"] = df["gc_zscore"].abs() >= args.gc_z
     df["evidence_count"] = df[EVIDENCE].sum(axis=1)
     for col in ("dr_length", "dr_genome_copies", "dr_left_offset", "dr_right_offset",
@@ -133,8 +147,11 @@ def main():
                 "element_start", "element_end", "n_integrases", "integrase_end_dist",
                 "trna_dist"):
         df[col] = df[col].astype("Int64")
-    df["category"] = df.apply(classify, axis=1)
-    df["mobility_genes"] = df.apply(mobility_genes, axis=1)
+    # .apply on an empty frame returns a DataFrame, not a Series, so guard the empty case
+    # (a genome set with no regions at all, e.g. Mycoplasma in marker mode)
+    df["category"] = df.apply(classify, axis=1) if len(df) else pd.Series(dtype=object)
+    df["mobility_genes"] = (df.apply(mobility_genes, axis=1) if len(df)
+                            else pd.Series(dtype=object))
     ppg = Path(args.ppanggolin) if args.ppanggolin else res / "ppanggolin"
     counts = spot_genome_counts(ppg / "spots.tsv", ppg / "regions_of_genomic_plasticity.tsv")
     df["spot_n_genomes"] = df["spot_id"].map(lambda s: region_spot_genomes(s, counts))
@@ -146,6 +163,8 @@ def main():
             "conj_systems", "dconj_systems", "relaxase_types", "t4cp", "virb4",
             "orit_profiles", "orit_best_evalue",
             "integrase_types", "n_integrases", "integrase_end_dist", "dde_transposase",
+            "translocase_rule", "translocase_degenerate", "n_translocase",
+            "translocase_genes", "translocase_max_len", "translocase_max_score",
             "trna_name", "trna_end", "trna_dist", "trna_dr_overlap", "region_gc", "genome_gc", "gc_diff",
             "gc_zscore", "flank_up_gc", "flank_down_gc", "flank_gc", "gc_diff_flank",
             "dr_length", "dr_seq", "dr_genome_copies", "dr_left_start", "dr_left_end",
@@ -159,7 +178,7 @@ def main():
         ascending=[True, False, True, True])
     df.to_csv(out / "all_regions.tsv", sep="\t", index=False)
 
-    mobility = df["t4ss"] | df["relaxase"] | df["orit"]
+    mobility = df["t4ss"] | df["relaxase"] | df["orit"] | df["translocase"]
     ice = df[(df["evidence_count"] >= args.min_evidence) & mobility]
     ice.to_csv(out / "ice_candidates.tsv", sep="\t", index=False)
     fasta_out = out / "ice_fasta"

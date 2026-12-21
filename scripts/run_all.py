@@ -23,13 +23,18 @@ Steps (each writes its own subfolder with versions.txt):
     2. ppanggolin/          (run_ppanggolin.sh)
     3. whole-genome searches, shared by both modes:
        trna/ (predict_trnas.py), conjugation/ (detect_conjugation.sh: MacSyFinder),
-       integrase/ (detect_integrase.sh: hmmsearch), orit/ (detect_orit.sh: nhmmscan)
+       integrase/ (detect_integrase.sh: hmmsearch), translocase/
+       (detect_translocase.sh: FtsK-family TraB/TraE), orit/ (detect_orit.sh: nhmmscan)
     4. <mode>/regions/      spots: extract_regions.py (RGPs merged, edges extended over
                             mobility genes and cut back to a tRNA next to an integrase,
-                            whole-plasmid regions dropped); markers: find_marker_regions.py
+                            whole-plasmid regions dropped, and in --mode both a region
+                            covering a tandem array split at its integration sites by
+                            split_regions.py, then edges trimmed back to an attachment
+                            site by refine_edges.py); markers: find_marker_regions.py
     5. per-region evidence, in <mode>/: conjugation/ (summarize_conjugation.py),
        integrase/ (summarize_integrase.py), orit/ (summarize_orit.py), gc/
-       (gc_content.py), dr/ (direct_repeats.py), trna/ (trna_proximity.py)
+       (gc_content.py), translocase/ (summarize_translocase.py), dr/ (direct_repeats.py),
+       trna/ (trna_proximity.py)
     6. <mode>/final/        (build_table.py): ice_candidates.tsv, all_regions.tsv, ice_fasta/
     7. combined/            (combine_modes.py): the final candidate table
 Reference data must be in db/ first (see db/README.md).
@@ -99,6 +104,31 @@ def main():
     ap.add_argument("--trna-dist", type=int, default=1000,
                     help="max bp between a tRNA/tmRNA and a region end (default: 1000)")
     ap.add_argument("--orit-hmm", default=str(SCRIPTS.parent / "db" / "orit" / "oriT.hmm"))
+    ap.add_argument("--skip-refine", action="store_true",
+                    help="do not trim regions back to an attachment site")
+    ap.add_argument("--refine-integrase-dist", type=int, default=500,
+                    help="an integrase this close to a region edge makes it the trusted "
+                         "edge for the att trim (default: 500)")
+    ap.add_argument("--skip-split", action="store_true",
+                    help="do not split spot regions that cover a tandem array of elements")
+    ap.add_argument("--split-min-cores", type=int, default=2,
+                    help="split a spot region from this many module-bearing marker cores "
+                         "inside it (default: 2)")
+    ap.add_argument("--split-min-length", type=int, default=50000,
+                    help="only split spot regions at least this long (default: 50000)")
+    ap.add_argument("--split-integrase-dist", type=int, default=10000,
+                    help="a tRNA with an integrase this close is an integration site, and a "
+                         "cut point inside an array region (default: 10000)")
+    ap.add_argument("--translocase-hmm",
+                    default=str(SCRIPTS.parent / "db" / "pfam" / "translocase.hmm"),
+                    help="FtsK-family profiles for TraB/TraE detection")
+    ap.add_argument("--translocase-max-len", type=int, default=900,
+                    help="max protein length of a mobility translocase (default: 900; "
+                         "AICE TraB is 700-850 aa, chromosomal FtsK is longer, and the "
+                         "FtsK-specific domains are the stronger filter)")
+    ap.add_argument("--translocase-min-score", type=float, default=20.0,
+                    help="min PF01580 score for a translocase in an ordinary host "
+                         "(default: 20; Pfam's gathering threshold is 24)")
     ap.add_argument("--orit-min-cov", type=float, default=0.7,
                     help="min fraction of the oriT profile a hit must cover (default: 0.7)")
     ap.add_argument("--orit-max-evalue", type=float, default=0.01,
@@ -127,6 +157,9 @@ def main():
     whole_genome_steps(args, out, logs, fasta_list)
     py = sys.executable
 
+    # In --mode both the marker cores are needed before spot-mode evidence, because a spot
+    # region covering a tandem array is split at its integration sites first
+    # (split_regions.py); so both region steps run after both delineations.
     if args.mode in ("spots", "both"):
         base = out / "spots"
         slogs = base / "logs"
@@ -139,7 +172,6 @@ def main():
              "--extend-gap", args.extend_gap, "--max-contig-frac", args.max_contig_frac,
              "--trim-gap", args.trim_gap],
             slogs / "extract_regions.log")
-        region_steps(args, out, base, slogs, fasta_list)
 
     if args.mode in ("markers", "both"):
         base = out / "markers"
@@ -158,7 +190,36 @@ def main():
         if args.mode == "both":
             cmd += ["--spot-regions", out / "spots" / "regions" / "regions.tsv"]
         run(cmd, mlogs / "find_marker_regions.log")
-        region_steps(args, out, base, mlogs, fasta_list)
+
+    if args.mode == "both" and not args.skip_split:
+        sregions = out / "spots" / "regions"
+        run([py, SCRIPTS / "split_regions.py", "--regions", sregions / "regions.tsv",
+             "--region-genes", sregions / "region_genes.tsv",
+             "--cores", out / "markers" / "regions" / "regions.tsv",
+             "--trnas", out / "trna" / "trnas.tsv",
+             "--integrase", out / "integrase" / "hmmsearch",
+             "--fasta-list", fasta_list, "-o", sregions,
+             "--min-cores", args.split_min_cores, "--min-length", args.split_min_length,
+             "--integrase-dist", args.split_integrase_dist],
+            out / "spots" / "logs" / "split_regions.log")
+        print((out / "spots" / "logs" / "split_regions.log").read_text().strip().splitlines()[-1])
+
+    # Trim a spot region back to its attachment site where one edge is already right
+    # (marker regions are delineated from the module outwards and are not over-wide).
+    if args.mode in ("spots", "both") and not args.skip_refine:
+        sregions = out / "spots" / "regions"
+        run([py, SCRIPTS / "refine_edges.py", "--regions", sregions / "regions.tsv",
+             "--region-genes", sregions / "region_genes.tsv", "--fasta-list", fasta_list,
+             "--integrase", out / "integrase" / "hmmsearch",
+             "--macsyfinder", out / "conjugation" / "macsyfinder", "-o", sregions,
+             "--integrase-dist", args.refine_integrase_dist],
+            out / "spots" / "logs" / "refine_edges.log")
+        print((out / "spots" / "logs" / "refine_edges.log").read_text().strip().splitlines()[-1])
+
+    if args.mode in ("spots", "both"):
+        region_steps(args, out, out / "spots", out / "spots" / "logs", fasta_list)
+    if args.mode in ("markers", "both"):
+        region_steps(args, out, out / "markers", out / "markers" / "logs", fasta_list)
 
     run([py, SCRIPTS / "combine_modes.py", "--results", out, "--modes", args.mode],
         logs / "combine_modes.log")
@@ -179,6 +240,9 @@ def preflight(args):
                         "(python scripts/download_orit_hmms.py -o db/orit)")
     if not args.skip_hmmsearch and not Path(args.integrase_hmm).is_file():
         problems.append(f"integrase HMMs not found: {args.integrase_hmm} "
+                        "(python scripts/download_pfam_hmms.py -o db/pfam)")
+    if not Path(args.translocase_hmm).is_file():
+        problems.append(f"translocase HMMs not found: {args.translocase_hmm} "
                         "(python scripts/download_pfam_hmms.py -o db/pfam)")
     if problems:
         sys.exit("[run_all] cannot start:\n  " + "\n  ".join(problems))
@@ -208,6 +272,9 @@ def whole_genome_steps(args, out, logs, fasta_list):
     if not args.skip_hmmsearch:
         run(["bash", SCRIPTS / "detect_integrase.sh", conj / "proteins", out / "integrase",
              args.cpu, args.integrase_hmm], logs / "detect_integrase.log")
+        run(["bash", SCRIPTS / "detect_translocase.sh", conj / "proteins",
+             out / "translocase", args.cpu, args.translocase_hmm],
+            logs / "detect_translocase.log")
     if not args.skip_nhmmscan:
         run(["bash", SCRIPTS / "detect_orit.sh", fasta_list, out / "orit", args.cpu,
              args.orit_hmm], logs / "detect_orit.log")
@@ -233,6 +300,13 @@ def region_steps(args, out, base, logs, fasta_list):
         logs / "summarize_orit.log")
     run([py, SCRIPTS / "gc_content.py", "--regions", regions, "--fasta-list", fasta_list,
          "-o", base / "gc", "--flank", args.gc_flank], logs / "gc_content.log")
+    run([py, SCRIPTS / "summarize_translocase.py", "--regions", regions,
+         "--region-genes", genes, "--hmmsearch", out / "translocase" / "hmmsearch",
+         "--integrase", base / "integrase" / "integrase.tsv", "--gc", base / "gc" / "gc.tsv",
+         "--input-contigs", out / "input_contigs.tsv", "--hmm", args.translocase_hmm,
+         "-o", base / "translocase", "--max-len", args.translocase_max_len,
+         "--min-score", args.translocase_min_score],
+        logs / "summarize_translocase.log")
     run([py, SCRIPTS / "direct_repeats.py", "--regions", regions, "--fasta-list", fasta_list,
          "-o", base / "dr", "--outside", args.dr_outside, "--inside", args.dr_inside,
          "--min-len", args.dr_min_len, "--max-copies", args.dr_max_copies],

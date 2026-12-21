@@ -35,7 +35,8 @@ def read_domtbl(path):
             if line.startswith("#") or not line.strip():
                 continue
             f = line.split()
-            hit = {"gene": f[0], "profile": f[3], "accession": f[4].split(".")[0],
+            hit = {"gene": f[0], "seq_len": int(f[2]), "profile": f[3],
+                   "accession": f[4].split(".")[0],
                    "evalue": float(f[6]), "score": float(f[7]), "dom_ievalue": float(f[12]),
                    "hmm_from": int(f[15]), "hmm_to": int(f[16]), "profile_len": int(f[5])}
             key = (hit["gene"], hit["profile"])
@@ -93,8 +94,11 @@ def summarize(regions, region_genes, hits):
     return rows
 
 
-HIT_FIELDS = ["genome", "gene", "profile", "accession", "role", "evalue", "score",
-              "dom_ievalue", "hmm_from", "hmm_to", "profile_len", "region_id"]
+HIT_FIELDS = ["genome", "gene", "seq_len", "profile", "accession", "role", "evalue",
+              "score", "dom_ievalue", "hmm_from", "hmm_to", "profile_len", "region_id"]
+
+
+INTEGRASE_COLS = ["region_id", "integrase", "integrase_types", "n_integrases", "integrase_end_dist", "dde_transposase"]
 
 
 def main():
@@ -117,7 +121,7 @@ def main():
 
     write_tsv(out / "integrase_hits.tsv", sorted(hits, key=lambda h: (h["genome"], h["gene"])),
               HIT_FIELDS)
-    write_tsv(out / "integrase.tsv", rows)
+    write_tsv(out / "integrase.tsv", rows, list(rows[0]) if rows else INTEGRASE_COLS)
     write_versions(out / "versions.txt", counted_as_integrase="Tyr, Ser (DDE reported only)",
                    seed="not applicable (deterministic)")
     append_upstream_versions(out / "versions.txt", Path(args.hmmsearch).parent)

@@ -99,26 +99,26 @@ both groups are `blocked` and `run_species.py` refuses them (`--mode markers` ov
 
 ## Full run: 47 species groups
 
-All 47 runnable groups, from commit `e09fe5d`, 8 CPUs, shipped defaults, **59 min** in total
-(0.2–4.2 min per group). 44 groups scored, **64 of the 73 elements**; the 9 unscored are the
-two single-genome groups (2 elements), the two *Mycoplasma* groups that crash
-(7 elements, see below) and *P. carotovorum* (no scorable element).
+All 47 runnable groups, 8 CPUs, shipped defaults, **59 min** in total (0.2–4.2 min per
+group). 46 groups scored, **71 of the 73 elements**; the 2 unscored are the single-genome
+groups, and *P. carotovorum* has no scorable element. The numbers below are after the
+empty-marker-result fix, which added the two *Mycoplasma* groups (7 elements, all misses).
 
 ### Headline
 
 | Measure | Result |
 |---|---|
-| **Reciprocal hits (≥ 50% both ways)** | **41/64 (64%)** |
-| Hit somewhere in `all_regions` (ceiling) | 46/64 (72%) |
-| ... in a spot region | 38/56 (68%) |
-| ... in a marker region | 39/64 (61%) |
-| Partially overlapped (≥ 10% or ≥ 1 kb) | 56/64 (88%) |
-| Not overlapped at all | 8/64 (12%) |
-| Median jaccard (all elements) | 0.80 |
+| **Reciprocal hits (≥ 50% both ways)** | **41/71 (58%)** |
+| Hit somewhere in `all_regions` (ceiling) | 50/71 (70%) |
+| ... in a spot region | 42/60 (70%) |
+| ... in a marker region | 39/71 (55%) |
+| Partially overlapped (≥ 10% or ≥ 1 kb) | 56/71 (79%) |
+| Not overlapped at all | 15/71 (21%) |
+| Median jaccard (all elements) | 0.70 |
 | **Median \|Δstart\| of hits** | **310 bp** |
 | **Median \|Δend\| of hits** | **379 bp** |
 
-So: **88% of validated elements are found somewhere**, two thirds are delineated well enough
+So: **79% of validated elements are found somewhere**, 58% are delineated well enough
 to call a hit, and where the tool does hit, its boundaries land within a few hundred bp of
 the published ones. Eight bp-exact edges and three bp-perfect elements (ICEXTD, TnGBS2,
 ICECspPOL2 — jaccard 1.000 on both edges) came out of the run.
@@ -209,15 +209,16 @@ Draft assemblies did *not* do worse — all four draft/chromosome-level focal ge
 
 | Diagnosis | n | Meaning |
 |---|---|---|
+| `filtered_out` | 9 | delineated well (up to jaccard 0.96) but dropped for lack of a mobility marker |
+| `not_detected` | 8 | no region overlaps it |
 | `merged` | 6 | the element is inside a region that is far too large |
-| `filtered_out` | 5 | delineated well (up to jaccard 0.96) but dropped for lack of a mobility marker |
-| `not_detected` | 5 | no region overlaps it |
 | `split` | 3 | two or three regions cover it completely, none reciprocally ≥ 50% |
 | `partial_overlap` | 3 | only a fragment of the element was called |
 | `contains_partial_record` | 1 | ICEberg's record is a fragment; not scorable on boundaries |
 
-**Boundary problems (merged + split + partial = 12) outnumber detection problems (5).** The
-tool usually knows *where* the element is; it is the edges that are wrong.
+**The mobility filter is now the single largest cause of lost hits (9), ahead of boundary
+problems (merged + split + partial = 12 together) and of outright non-detection (8).** The
+tool usually knows *where* the element is; what it then does with it is the problem.
 
 ### The five systematic weaknesses
 
@@ -232,21 +233,32 @@ tool usually knows *where* the element is; it is the edges that are wrong.
    `all_regions`) and SLP1 (not detected at all). Actinomycete ICEs transfer double-stranded
    DNA with a single FtsK/SpoIIIE translocase (TraB) and carry no MOB relaxase, no T4SS and no
    recognised oriT, so no mobility marker can fire. **A TraB/FtsK HMM would fix both.**
-4. **The mobility filter is the biggest single cause of lost hits** — 5 `filtered_out`, each
+4. **The mobility filter is the biggest single cause of lost hits** — 9 `filtered_out`, each
    one delineated at jaccard 0.53–0.97. Recall is limited by the oriT/MOB/T4SS profiles, not
-   by delineation. `all_regions` recovers 5 elements that `ice_candidates.tsv` drops.
+   by delineation. `all_regions` recovers 9 elements that `ice_candidates.tsv` drops.
+   Four of them are the *M. hominis* ICEs (ICEHo35-I/II, ICEHo4235-I/II), delineated at
+   jaccard 0.68–0.96 and all called `category = none`: like AICEs, *Mycoplasma* ICEs carry no
+   MOB relaxase, no classical T4SS and no recognised oriT, and move DNA with an FtsK/HerA-family
+   ATPase (TraE/CDS5). The same TraB/FtsK profile would cover both groups.
 5. **Comparator choice inflates RGPs.** *S. putrefaciens* produced a single **1.59 Mb** RGP (a
    third of the chromosome) containing the 111 kb ICESpuPO1 — jaccard 0.07. That group's
    comparators include genus-rank fallbacks; `rank_used` in the manifest marks 28 such
    comparators, and whether genus-rank groups systematically do worse is worth testing.
 
-### A bug this found
+### A bug this found (fixed)
 
-`find_marker_regions.py:461` calls `sys.exit("No marker candidates.")` when a genome set
-yields no marker candidate at all. That is a non-zero exit, so `run_all.py` aborts and throws
-away the spot-mode results it had already computed. Both *Mycoplasma* groups (665 kb minimal
-genomes, no clustered mobility genes) die this way, costing **7 of the 73 elements**. An empty
-result is a valid answer: it should write empty tables and exit 0.
+`find_marker_regions.py` used to `sys.exit("No marker candidates.")` when a genome set yields
+no marker candidate at all — a non-zero exit, so `run_all.py` aborted and threw away the
+spot-mode results it had already computed. Both *Mycoplasma* groups (665 kb minimal genomes,
+no clustered mobility genes) died this way. It now writes header-only tables and continues;
+`summarize_conjugation`, `summarize_orit`, `summarize_integrase` and `gc_content` grew
+explicit column lists so their empty tables stay readable, and `tests/test_units.py` covers
+the whole empty path including `build_table`.
+
+The two groups now run, and both are informative: *M. hominis* delineates all four of its
+ICEs (jaccard 0.68–0.96) and then filters them all out, while *M. agalactiae* produces no
+region at all. Scoring them lowered the headline hit rate from 64% to 58%, which is the
+honest figure — those 7 elements were previously invisible rather than absent.
 
 ## Case studies
 

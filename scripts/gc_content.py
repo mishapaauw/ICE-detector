@@ -75,6 +75,9 @@ def flank_gc(gc, acgt, start, end, flank, circular):
     return frac(up), frac(down), frac(both)
 
 
+GC_COLS = ["region_id", "region_gc", "genome_gc", "gc_diff", "gc_zscore", "flank_up_gc", "flank_down_gc", "flank_gc", "gc_diff_flank"]
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -121,7 +124,7 @@ def main():
                 "gc_diff_flank": rnd(region_gc - both) if both is not None else "",
             })
 
-    write_tsv(out / "gc.tsv", rows)
+    write_tsv(out / "gc.tsv", rows, list(rows[0]) if rows else GC_COLS)
     write_versions(out / "versions.txt", numpy=np.__version__, background="largest contig",
                    window_step=args.step,
                    flank_bp=args.flank, seed="not applicable (deterministic)")

@@ -7,10 +7,16 @@ Profiles (role used by summarize_integrase.py):
   PF00239  Resolvase        serine recombinase     -> integrase evidence (Ser)
   PF07508  Recombinase      large serine recomb.   -> integrase evidence (Ser)
   PF00665  rve              DDE transposase        -> reported only (IS elements)
+  PF01580  FtsK_SpoIIIE     DNA translocase        -> TraB/TraE mobility marker
+  PF09397  FtsK_gamma       chromosomal FtsK only  -> excludes a hit from being TraB/TraE
+  PF17854  FtsK_alpha       chromosomal FtsK only  -> excludes a hit from being TraB/TraE
 Output (in --outdir):
-  raw/<acc>.hmm   downloaded profiles
-  integrase.hmm   all profiles concatenated, hmmpress'ed
-  manifest.tsv    Pfam release, accession.version, name, length, GA cutoff, md5
+  raw/<acc>.hmm    downloaded profiles
+  integrase.hmm    the recombinase profiles, concatenated and hmmpress'ed
+  translocase.hmm  the FtsK-family profiles (searched separately: TraE of Mollicute ICEs
+                   scores just below Pfam's gathering threshold, so detect_translocase.sh
+                   uses an E-value cutoff and summarize_translocase.py applies the scores)
+  manifest.tsv     Pfam release, accession.version, name, length, GA cutoff, md5
 """
 import argparse
 import gzip
@@ -23,7 +29,10 @@ import urllib.request
 from pathlib import Path
 
 API = "https://www.ebi.ac.uk/interpro/api"
-from summarize_integrase import ROLES as PROFILES  # accession -> role
+from summarize_integrase import ROLES as INTEGRASE_PROFILES    # accession -> role
+from summarize_translocase import TRANSLOCASE_ROLES
+
+PROFILES = {**INTEGRASE_PROFILES, **TRANSLOCASE_ROLES}
 
 
 def fetch(url, tries=5):
@@ -72,11 +81,14 @@ def main():
                      header_field(text, "LENG"), header_field(text, "GA").rstrip(";"),
                      hashlib.md5(text.encode()).hexdigest()))
 
+    for name, accs in (("integrase.hmm", INTEGRASE_PROFILES),
+                       ("translocase.hmm", TRANSLOCASE_ROLES)):
+        hmm = out / name
+        hmm.write_text("".join(text for acc, text in zip(PROFILES, texts) if acc in accs))
+        for ext in (".h3f", ".h3i", ".h3m", ".h3p"):
+            Path(str(hmm) + ext).unlink(missing_ok=True)
+        subprocess.run(["hmmpress", str(hmm)], check=True, stdout=subprocess.DEVNULL)
     hmm = out / "integrase.hmm"
-    hmm.write_text("".join(texts))
-    for ext in (".h3f", ".h3i", ".h3m", ".h3p"):
-        Path(str(hmm) + ext).unlink(missing_ok=True)
-    subprocess.run(["hmmpress", str(hmm)], check=True, stdout=subprocess.DEVNULL)
 
     with open(out / "manifest.tsv", "w") as fh:
         fh.write(f"# Pfam release {release} via {API}\n")

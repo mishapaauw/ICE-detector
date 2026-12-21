@@ -48,6 +48,9 @@ def read_tblout(path):
     return hits
 
 
+ORIT_COLS = ["region_id", "orit", "n_orit_hits", "orit_profiles", "orit_best_evalue"]
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -109,7 +112,7 @@ def main():
             "orit_profiles": ";".join(f"{p}({e:.1e})" for p, e in sorted(best.items(), key=lambda x: x[1])),
             "orit_best_evalue": f"{min(best.values()):.1e}" if best else "",
         })
-    write_tsv(out / "orit.tsv", rows)
+    write_tsv(out / "orit.tsv", rows, list(rows[0]) if rows else ORIT_COLS)
 
     write_versions(out / "versions.txt", max_evalue=args.max_evalue, min_profile_cov=args.min_cov,
                    seed="not applicable (deterministic)")

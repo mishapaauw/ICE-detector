@@ -4,10 +4,19 @@
 Spot mode is primary: its edges come from the pangenome and suit elements that
 vary between genomes. Marker mode adds what spot mode cannot see: elements
 present in all genomes, which form no spot. So combined/ice_candidates.tsv has
-  - every spot candidate (source = spots), and
+  - every spot candidate (source = spots),
   - every marker candidate of which less than --min-overlap (50%) is covered by
-    spot candidates (source = markers); a larger overlap means it is the same
-    element, and the spot version is kept.
+    spot candidates (source = markers): spot mode did not see this element, and
+  - every marker candidate that IS covered by a spot candidate but is at most
+    --max-nested-frac of its length and carries its own conjugation module
+    (T4SS, relaxase or oriT). These are the tandem arrays: a spot region can
+    cover several elements in a row, each with its own integration site and
+    module, and only marker mode separates them. They are reported next to the
+    covering candidate, not instead of it (columns nested_in, nested_frac,
+    nested_size_ratio; the covering candidate gets n_nested), so a coarse region
+    and the elements inside it are both visible. In Bordetella petrii one 569 kb
+    spot region covers ICE-GI1, GI2 and GI3; the nested marker candidates
+    recover GI1 and GI2 individually.
 Spot candidates that marker mode also delineated get marker mode's edges as a
 second opinion: marker_region, marker_start, marker_end, marker_boundary_left,
 marker_boundary_right (the marker region with the largest overlap, candidate
@@ -48,16 +57,51 @@ def spot_edges(s):
     return int(s["start"]), int(s["end"]), "region"
 
 
-def new_marker_candidates(spot_cands, mark_cands, min_overlap=0.5):
-    """Marker candidates of which < min_overlap of their length lies in spot candidates."""
-    keep = []
+MODULE_COLS = ["t4ss", "relaxase", "orit"]
+NESTED_COLS = ["nested_in", "nested_frac", "nested_size_ratio"]
+
+
+def has_module(row):
+    """A conjugation/mobilization module of its own: T4SS, relaxase or oriT.
+
+    Deliberately stricter than build_table's mobility test, which also counts a
+    DNA translocase: a translocase alone (often degenerate) is not enough to call a
+    piece of a larger region a separate element.
+    """
+    return any(row.get(c) in (True, "True") for c in MODULE_COLS)
+
+
+def new_marker_candidates(spot_cands, mark_cands, min_overlap=0.5, max_nested_frac=0.5):
+    """Marker candidates to add to the spot candidates, with their nesting columns.
+
+    Kept when < min_overlap of the candidate lies in spot candidates (spot mode missed
+    the element), or when it does lie inside one but is at most max_nested_frac of that
+    candidate's length and has a module of its own (a tandem element inside a coarse
+    region). Everything else is the same element as a spot candidate, already reported.
+    """
+    keep, nested = [], {}
     for i, m in mark_cands.iterrows():
         same = spot_cands[spot_cands["contig"] == m["contig"]]
-        covered = sum(overlap_bp(m["start"], m["end"], s["start"], s["end"])
-                      for _, s in same.iterrows())
-        if covered / (m["end"] - m["start"] + 1) < min_overlap:
+        length = m["end"] - m["start"] + 1
+        per_spot = {s["region_id"]: (overlap_bp(m["start"], m["end"], s["start"], s["end"]),
+                                     s["end"] - s["start"] + 1)
+                    for _, s in same.iterrows()}
+        covered = sum(ov for ov, _ in per_spot.values())
+        frac = covered / length
+        if frac < min_overlap:
             keep.append(i)
-    return mark_cands.loc[keep]
+            continue
+        # the spot candidate it sits in: the one covering most of it
+        host, (ov, host_len) = max(per_spot.items(), key=lambda kv: kv[1][0])
+        ratio = length / host_len
+        if ratio <= max_nested_frac and has_module(m):
+            keep.append(i)
+            nested[i] = {"nested_in": host, "nested_frac": round(frac, 4),
+                         "nested_size_ratio": round(ratio, 4)}
+    kept = mark_cands.loc[keep].copy()
+    for col in NESTED_COLS:
+        kept[col] = [nested.get(i, {}).get(col) for i in kept.index]
+    return kept
 
 
 def best_marker_region(contig, start, end, markers):
@@ -101,6 +145,11 @@ def main():
     ap.add_argument("--min-overlap", type=float, default=0.5,
                     help="a marker candidate is the same element as spot candidates covering "
                          "at least this fraction of it (default: 0.5)")
+    ap.add_argument("--max-nested-frac", type=float, default=0.5,
+                    help="such a marker candidate is still reported, as a nested element, "
+                         "when it is at most this fraction of the length of the spot "
+                         "candidate covering it and has a T4SS, relaxase or oriT of its own "
+                         "(default: 0.5); this is what separates tandem elements")
     args = ap.parse_args()
     res = Path(args.results)
     out = res / "combined"
@@ -133,7 +182,10 @@ def main():
     if have_m:
         mark_cands = read(markers, "ice_candidates.tsv").assign(source="markers")
         if have_s:
-            mark_cands = new_marker_candidates(spot_cands, mark_cands, args.min_overlap)
+            mark_cands = new_marker_candidates(spot_cands, mark_cands, args.min_overlap,
+                                               args.max_nested_frac)
+            counts = mark_cands["nested_in"].value_counts()
+            spot_cands["n_nested"] = spot_cands["region_id"].map(counts).fillna(0).astype(int)
         parts.append(mark_cands)
         fasta_dirs["markers"] = markers / "ice_fasta"
 
@@ -152,6 +204,7 @@ def main():
         shutil.copy(fasta_dirs[r["source"]] / f"{r['region_id']}.fasta", fasta_out)
 
     write_versions(out / "versions.txt", pandas=pd.__version__, min_overlap=args.min_overlap,
+                   max_nested_frac=args.max_nested_frac,
                    modes="+".join(k for k, v in (("spots", have_s), ("markers", have_m)) if v))
     with open(out / "versions.txt", "a") as fh:
         for mode, d in (("spots", spots), ("markers", markers)):
@@ -159,8 +212,10 @@ def main():
                 fh.write(f"\n# ===== {mode}/final/versions.txt =====\n{(d / 'versions.txt').read_text()}")
 
     n = combined["source"].value_counts().to_dict()
+    n_nested = int(combined["nested_in"].notna().sum()) if "nested_in" in combined else 0
     print(f"combined candidates: {len(combined)} (from spots: {n.get('spots', 0)}, "
-          f"{'added by' if have_s else 'from'} markers: {n.get('markers', 0)})")
+          f"{'added by' if have_s else 'from'} markers: {n.get('markers', 0)}"
+          f"{f', of which nested in a spot candidate: {n_nested}' if n_nested else ''})")
     if have_s and have_m:
         found = cmp_["marker_region"].notna() if "marker_region" in cmp_ else pd.Series(dtype=bool)
         print(f"spot candidates also delineated by marker mode: {int(found.sum())} of {len(cmp_)}")

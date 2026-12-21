@@ -2,6 +2,9 @@
 
 Run inside the ICE-detector env:  pytest
 """
+import sys
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -12,6 +15,8 @@ import extract_regions
 import gc_content
 import make_fasta_list
 import summarize_orit
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 # --- make_fasta_list ---------------------------------------------------------
@@ -367,7 +372,7 @@ def test_trna_distance_wraps_circular_contig():
 
 # --- build_table end to end on tiny tables ---------------------------------------------
 
-def test_build_table_counts_seven_evidence_items(tmp_path):
+def test_build_table_counts_eight_evidence_items(tmp_path):
     res = tmp_path / "run"
     def tsv(rel, rows):
         path = res / rel
@@ -402,6 +407,11 @@ def test_build_table_counts_seven_evidence_items(tmp_path):
     tsv("trna/trna.tsv", [{"region_id": r, "trna_adjacent": r == "R1", "trna_name": "",
                            "trna_end": "", "trna_dist": None, "trna_dr_overlap": False}
                           for r in rid])
+    tsv("translocase/translocase.tsv",
+        [{"region_id": r, "translocase": r == "R1", "translocase_rule": "traB" if r == "R1" else "",
+          "translocase_degenerate": False, "n_translocase": int(r == "R1"),
+          "translocase_genes": "", "translocase_max_len": 480 if r == "R1" else "",
+          "translocase_max_score": 120.0 if r == "R1" else ""} for r in rid])
     tsv("ppanggolin/spots.tsv", [{"spot_id": "spot_1", "rgp_id": r} for r in rid])
     tsv("ppanggolin/regions_of_genomic_plasticity.tsv", [{"region": r, "genome": "g"} for r in rid])
     (res / "regions/fasta").mkdir()
@@ -416,7 +426,8 @@ def test_build_table_counts_seven_evidence_items(tmp_path):
     finally:
         sys.argv = argv
     out = pd.read_csv(res / "final/all_regions.tsv", sep="\t").set_index("region_id")
-    assert out.loc["R1", "evidence_count"] == 7 and out.loc["R1", "category"] == "ICE"
+    assert out.loc["R1", "evidence_count"] == 8 and out.loc["R1", "category"] == "ICE"
+    assert out.loc["R1", "mobility_genes"] == "T4SS+MOB+oriT+TraB"
     assert out.loc["R2", "evidence_count"] == 1 and out.loc["R2", "category"] == "none"
     cand = pd.read_csv(res / "final/ice_candidates.tsv", sep="\t")
     assert cand["region_id"].tolist() == ["R1"]   # R2: integrase only, no mobility marker
@@ -755,3 +766,484 @@ def test_marker_mode_ignores_integrase_or_conjugation_genes_alone():
     assert run_marker(seq, genes, mobility={"g21": {"Tyr"}, "g25": {"Ser"}}) == []
     assert run_marker(seq, genes, mobility={"g22": {"T4SS"}, "g23": {"T4SS"}}) == []
     assert len(run_marker(seq, genes, mobility={"g30": {"MOBQ"}})) == 1   # relaxase alone
+
+
+# --- empty results must not abort the run ---------------------------------------------
+# A genome set with no clustered mobility genes (minimal genomes such as Mycoplasma) gives
+# no marker candidate. That is a valid answer: the steps must write header-only tables and
+# the pipeline must finish, so combined/ still reports the spot-mode candidates.
+
+import subprocess
+
+import direct_repeats
+import summarize_conjugation
+import summarize_integrase
+import summarize_translocase
+from extract_regions import REGION_COLS
+
+
+EMPTY_TABLES = [
+    ("conjugation/conjugation.tsv", summarize_conjugation.CONJ_COLS),
+    ("orit/orit.tsv", summarize_orit.ORIT_COLS),
+    ("gc/gc.tsv", gc_content.GC_COLS),
+    ("integrase/integrase.tsv", summarize_integrase.INTEGRASE_COLS),
+    ("dr/dr.tsv", direct_repeats.FIELDS),
+    ("trna/trna.tsv", ["region_id", "trna_adjacent", "trna_name", "trna_end", "trna_dist",
+                       "trna_dr_overlap"]),
+    ("translocase/translocase.tsv", summarize_translocase.COLS),
+]
+
+
+def test_empty_summary_tables_keep_their_header(tmp_path):
+    """write_tsv must emit the column names even with no rows, or pandas cannot read it."""
+    for name, cols in EMPTY_TABLES:
+        path = tmp_path / Path(name).name
+        common.write_tsv(path, [], cols)
+        df = pd.read_csv(path, sep="\t")
+        assert list(df.columns) == list(cols) and len(df) == 0, name
+        assert "region_id" in df.columns, name
+
+
+def test_build_table_runs_on_an_empty_region_set(tmp_path):
+    """0 regions -> empty candidate tables, exit 0 (the Mycoplasma case)."""
+    mode = tmp_path / "markers"
+    for name, cols in EMPTY_TABLES:
+        (mode / name).parent.mkdir(parents=True, exist_ok=True)
+        common.write_tsv(mode / name, [], cols)
+    (mode / "regions").mkdir(parents=True, exist_ok=True)
+    common.write_tsv(mode / "regions" / "regions.tsv", [], REGION_COLS + [
+        "core_start", "core_end", "marker_types", "n_markers", "boundary_left",
+        "boundary_right", "boundary_at_limit", "n_genomes_with_element",
+        "spot_region_overlap"])
+    ppg = tmp_path / "ppanggolin"
+    ppg.mkdir()
+    common.write_tsv(ppg / "spots.tsv", [], ["spot_id", "rgp_id"])
+    common.write_tsv(ppg / "regions_of_genomic_plasticity.tsv", [], ["region", "genome"])
+
+    result = subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / "build_table.py"), "--results", str(mode),
+         "--ppanggolin", str(ppg)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    for name in ("all_regions.tsv", "ice_candidates.tsv"):
+        df = pd.read_csv(mode / "final" / name, sep="\t")
+        assert len(df) == 0 and "category" in df.columns, name
+
+
+def test_find_marker_regions_does_not_exit_on_an_empty_result():
+    """The no-candidate path must fall through to writing tables, not sys.exit."""
+    source = (ROOT / "scripts" / "find_marker_regions.py").read_text()
+    assert "sys.exit" not in source
+    assert "writing empty tables" in source
+
+
+# --- summarize_translocase (TraB / TraE) ----------------------------------------------
+# Chromosomal FtsK carries PF01580 too and is essential, so the filter must exclude it by
+# its FtsK-specific domains and by length; TraE of Mollicute ICEs scores below Pfam's
+# gathering threshold and is reported as degenerate.
+
+import summarize_translocase as tl
+
+GA = {"PF01580": 24.0, "PF09397": 30.6, "PF17854": 23.0}
+
+
+def hit(genome, gene, acc, score, seq_len):
+    return {"genome": genome, "gene": gene, "accession": acc, "score": score,
+            "seq_len": seq_len, "profile": acc, "evalue": 1e-9, "dom_ievalue": 1e-9}
+
+
+def test_chromosomal_ftsk_is_excluded_by_its_own_domains():
+    hits = [hit("G", "ftsK", "PF01580", 300.0, 850),
+            hit("G", "ftsK", "PF09397", 60.0, 850),      # gamma domain: chromosomal
+            hit("G", "traB", "PF01580", 120.0, 480)]
+    verdict, length, score = tl.candidate_translocases(hits, 900, GA, 20.0)
+    assert verdict[("G", "ftsK")] == "chromosomal_ftsk_domains"
+    assert verdict[("G", "traB")] == ""                  # kept
+    assert score[("G", "traB")] == 120.0 and length[("G", "traB")] == 480
+
+
+def test_long_proteins_are_excluded_even_without_those_domains():
+    hits = [hit("G", "spoIIIE_like", "PF01580", 200.0, 1100)]
+    verdict, _, _ = tl.candidate_translocases(hits, 900, GA, 20.0)
+    assert verdict[("G", "spoIIIE_like")] == "longer_than_900aa"
+
+
+def test_weak_domain_hits_of_the_chromosomal_profiles_do_not_exclude():
+    """A sub-GA gamma hit is noise, not evidence that the protein is chromosomal FtsK."""
+    hits = [hit("G", "traB", "PF01580", 120.0, 480),
+            hit("G", "traB", "PF09397", 5.0, 480)]       # far below GA 30.6
+    verdict, _, _ = tl.candidate_translocases(hits, 900, GA, 20.0)
+    assert verdict[("G", "traB")] == ""
+
+
+def test_score_floor_separates_mycoplasma_trae_from_noise():
+    """20 bits sits below Pfam's GA of 24, so TraE passes; 17-bit matches do not -- telling
+    a real weak TraB from another P-loop ATPase would need host taxonomy, which we lack."""
+    hits = [hit("M", "traE", "PF01580", 22.1, 240),      # in-element hit, below GA 24
+            hit("M", "weak", "PF01580", 17.4, 726)]      # pSE211-like, deliberately out
+    verdict, _, _ = tl.candidate_translocases(hits, 900, GA, 20.0)
+    assert verdict[("M", "traE")] == ""
+    assert verdict[("M", "weak")] == "score_below_20.0"
+
+
+def test_mollicute_test_uses_genome_size_and_gc():
+    contigs = [{"genome": "myco", "length": "700000"}, {"genome": "strep", "length": "2100000"}]
+    gc = {"myco": "0.27", "strep": "0.39"}
+    assert tl.mollicute_genomes(contigs, gc, 2.0, 0.35) == {"myco"}
+    # an AT-rich but large genome is not a Mollicute
+    assert tl.mollicute_genomes([{"genome": "big", "length": "5000000"}], {"big": "0.30"},
+                                2.0, 0.35) == set()
+
+
+def test_ga_cutoff_is_read_from_the_hmm_file(tmp_path):
+    hmm = tmp_path / "t.hmm"
+    hmm.write_text("HMMER3/f\nNAME  FtsK_SpoIIIE\nACC   PF01580.25\nGA    24.00 24.00;\n//\n")
+    assert tl.ga_cutoff(hmm, "PF01580") == 24.0
+    with pytest.raises(SystemExit):
+        tl.ga_cutoff(hmm, "PF09397")
+
+
+def test_translocase_counts_as_a_mobility_marker_and_reads_as_other():
+    row = {"t4ss": False, "dconj_system": False, "relaxase": False, "orit": False,
+           "translocase": True, "translocase_degenerate": False, "translocase_rule": "traB"}
+    assert build_table.classify(row) == "other"
+    assert build_table.mobility_genes(row) == "TraB"
+    row["translocase_degenerate"] = True
+    row["translocase_rule"] = "traE"
+    assert build_table.mobility_genes(row) == "dTraE"
+    # a translocase does not override a relaxase-based category
+    row.update(relaxase=True, t4ss=True, orit=True)
+    assert build_table.classify(row) == "ICE"
+    assert build_table.mobility_genes(row) == "T4SS+MOB+oriT+dTraE"
+
+
+# --- combine_modes: tandem elements nested in one spot region --------------------------
+
+import combine_modes
+
+
+def _mark(rid, start, end, **kw):
+    row = {"region_id": rid, "contig": "c1", "start": start, "end": end,
+           "t4ss": False, "relaxase": False, "orit": False}
+    row.update(kw)
+    return row
+
+
+def _spots(rows):
+    return pd.DataFrame(rows)
+
+
+def test_a_small_module_bearing_marker_inside_a_spot_region_is_kept_as_nested():
+    """One 569 kb spot region over three tandem ICEs: the marker calls must survive."""
+    spot = _spots([{"region_id": "RGP_0", "contig": "c1", "start": 1_026_708,
+                    "end": 1_595_424}])
+    marks = pd.DataFrame([_mark("MRK_3", 1_368_587, 1_562_633, t4ss=True, relaxase=True),
+                          _mark("MRK_2", 1_157_604, 1_404_230, orit=True)])
+    kept = combine_modes.new_marker_candidates(spot, marks)
+    assert set(kept["region_id"]) == {"MRK_3", "MRK_2"}
+    assert (kept["nested_in"] == "RGP_0").all()
+    assert kept.set_index("region_id").loc["MRK_3", "nested_size_ratio"] < 0.5
+
+
+def test_a_nested_marker_without_its_own_module_is_still_dropped():
+    spot = _spots([{"region_id": "RGP_0", "contig": "c1", "start": 1, "end": 500_000}])
+    marks = pd.DataFrame([_mark("MRK_1", 10_000, 60_000)])        # no T4SS/MOB/oriT
+    assert len(combine_modes.new_marker_candidates(spot, marks)) == 0
+
+
+def test_a_marker_region_the_size_of_the_spot_region_is_not_nested():
+    """Same element, better edges -- that is a second opinion, not a tandem element."""
+    spot = _spots([{"region_id": "RGP_0", "contig": "c1", "start": 1000, "end": 50_000}])
+    marks = pd.DataFrame([_mark("MRK_1", 1200, 49_000, t4ss=True)])
+    assert len(combine_modes.new_marker_candidates(spot, marks)) == 0
+
+
+def test_a_marker_candidate_outside_every_spot_candidate_is_kept_without_nesting():
+    spot = _spots([{"region_id": "RGP_0", "contig": "c1", "start": 1, "end": 1000}])
+    marks = pd.DataFrame([_mark("MRK_1", 500_000, 560_000, t4ss=True)])
+    kept = combine_modes.new_marker_candidates(spot, marks)
+    assert len(kept) == 1 and pd.isna(kept.iloc[0]["nested_in"])
+
+
+def test_a_translocase_alone_does_not_make_a_nested_element():
+    spot = _spots([{"region_id": "RGP_0", "contig": "c1", "start": 1, "end": 500_000}])
+    marks = pd.DataFrame([_mark("MRK_1", 10_000, 60_000, translocase=True)])
+    assert len(combine_modes.new_marker_candidates(spot, marks)) == 0
+
+
+# --- split_regions: tandem arrays in one spot region -----------------------------------
+
+import split_regions as sr
+
+
+def _core(rid, lo, hi, types="conj,relaxase,integrase", contig="c1"):
+    return {"region_id": rid, "contig": contig, "core_start": str(lo), "core_end": str(hi),
+            "marker_types": types}
+
+
+def _trna(lo, hi, name="tRNA-Gly(gcc)", contig="c1"):
+    return {"contig": contig, "start": str(lo), "end": str(hi), "name": name, "type": "tRNA"}
+
+
+def _region(lo, hi, rid="RGP_0", contig="c1"):
+    return {"region_id": rid, "genome": "g", "contig": contig, "start": str(lo),
+            "end": str(hi), "length": str(hi - lo + 1), "coordinates": f"{lo}..{hi}",
+            "n_orfs": "100", "rgp_ids": rid}
+
+
+def test_only_cores_with_a_module_of_their_own_count():
+    cores = [_core("MRK_1", 1000, 2000),
+             _core("MRK_2", 5000, 6000, types="integrase"),          # no module
+             _core("MRK_3", 8000, 9000, types="oriT")]
+    got = sr.module_cores(cores, "c1", 1, 10_000)
+    assert [c[2] for c in got] == ["MRK_1", "MRK_3"]
+
+
+def test_overlapping_cores_are_one_element_not_two():
+    cores = [_core("MRK_1", 1000, 5000), _core("MRK_2", 4000, 4500)]
+    assert len(sr.module_cores(cores, "c1", 1, 10_000)) == 1
+
+
+def test_cores_outside_the_region_are_ignored():
+    cores = [_core("MRK_1", 1000, 2000), _core("MRK_2", 90_000, 95_000)]
+    assert len(sr.module_cores(cores, "c1", 1, 10_000)) == 1
+
+
+def test_a_trna_with_an_integrase_nearby_is_a_cut_point():
+    """B. petrii: the GI1|GI2 junction is tRNA-Gly, 227 bp from an integrase."""
+    region = _region(1_026_708, 1_595_424)
+    cores = sr.module_cores([_core("MRK_1", 1_103_248, 1_157_603),
+                             _core("MRK_3", 1_404_231, 1_559_633)], "c1",
+                            1_026_708, 1_595_424)
+    trnas = [_trna(1_339_485, 1_339_560)]
+    integrases = [("c1", 1_339_258, 1_339_300)]
+    cuts = sr.trna_cuts(region, trnas, integrases, 10_000, 5000)
+    assert [(c["position"], c["used"], c["method"]) for c in cuts] \
+        == [(1_339_485, True, "trna")]
+
+
+def test_a_trna_without_an_integrase_is_not_a_cut_point():
+    region = _region(1, 200_000)
+    cores = sr.module_cores([_core("MRK_1", 1000, 2000), _core("MRK_2", 150_000, 160_000)],
+                            "c1", 1, 200_000)
+    cuts = sr.trna_cuts(region, [_trna(100_000, 100_075)], [("c1", 1, 50)], 10_000, 5000)
+    assert [c["used"] for c in cuts] == [False]
+
+
+def test_trnas_at_the_region_edges_are_not_cut_points():
+    region = _region(1, 200_000)
+    cores = sr.module_cores([_core("MRK_1", 1000, 2000), _core("MRK_2", 150_000, 160_000)],
+                            "c1", 1, 200_000)
+    trnas = [_trna(2000, 2075), _trna(199_000, 199_075)]
+    assert sr.trna_cuts(region, trnas, [("c1", 2100, 2200)], 10_000, 5000) == []
+
+
+def test_children_partition_the_parent_and_keep_its_provenance():
+    region = _region(1000, 5000)
+    genes = [{"region_id": "RGP_0", "gene": f"g{i}", "contig": "c1",
+              "start": str(s), "stop": str(s + 100), "strand": "+", "family": "f",
+              "partition": "shell"}
+             for i, s in enumerate((1100, 2000, 3500, 4500))]
+    cuts = [sr.cut(3000, "trna", "tRNA-Gly(gcc)", 200, True, "")]
+    children, child_genes = sr.split_region(region, genes, cuts)
+    assert [(int(c["start"]), int(c["end"])) for c in children] == [(1000, 2999), (3000, 5000)]
+    assert [c["region_id"] for c in children] == ["RGP_0_S1", "RGP_0_S2"]
+    assert all(c["split_from"] == "RGP_0" and c["split_by"] == "trna" for c in children)
+    # the test above also pins that split_by records which rule made each boundary
+    assert [int(c["split_parent_start"]) for c in children] == [1000, 1000]
+    # genes follow their child, and none is lost
+    assert [c["n_orfs"] for c in children] == [2, 2]
+    assert len(child_genes) == 4
+    assert {g["region_id"] for g in child_genes} == {"RGP_0_S1", "RGP_0_S2"}
+
+
+def test_child_fasta_is_sliced_from_the_parent(tmp_path):
+    (tmp_path / "RGP_0.fasta").write_text(">RGP_0 c1:1-40\n" + "ACGT" * 10 + "\n")
+    parent = _region(1, 40)
+    children, _ = sr.split_region(parent, [],
+                                  [sr.cut(21, "trna", "tRNA-Gly(gcc)", 100, True, "")])
+    assert sr.write_child_fasta(tmp_path, parent, children) == 2
+    first = (tmp_path / "RGP_0_S1.fasta").read_text().splitlines()
+    assert "".join(first[1:]) == ("ACGT" * 10)[:20]
+    second = (tmp_path / "RGP_0_S2.fasta").read_text().splitlines()
+    assert "".join(second[1:]) == ("ACGT" * 10)[20:]
+
+
+# --- split_regions: the attachment-site cut rule ---------------------------------------
+# Tandem elements share the att at their junction, so only one copy sits there and a DR
+# *pair* search cannot find it. The att is seeded from a tRNA cut, then followed.
+
+ATT = "TGGAGCGGGAGACGAGTC"
+
+
+def _genome_with_att(spacing=100_000, junction_mismatches=2):
+    """A synthetic array: att at the left edge, at a tRNA junction, and a near-copy."""
+    import random
+    random.seed(42)
+    filler = lambda n: "".join(random.choice("ACGT") for _ in range(n))
+    variant = "TGGAGCGGGAAACGAGAC" if junction_mismatches == 2 else ATT
+    return (filler(spacing) + ATT + filler(spacing) + ATT + filler(spacing)
+            + variant + filler(spacing))
+
+
+def test_the_att_is_recovered_from_a_trna_anchor():
+    """The anchor is a cut we already make; the att must not be assumed known."""
+    seq = _genome_with_att()
+    anchor = 100_000 + 18 + 100_000 + 1           # 1-based position of the second copy
+    found = sr.att_from_anchor(seq, 1, len(seq), anchor, 15, 60)
+    assert found is not None
+    att, at_anchor, other = found
+    assert att == ATT
+    assert at_anchor == anchor
+    assert other == 100_001                        # the first copy
+
+
+def test_att_copies_are_found_with_mismatches_and_need_an_integrase():
+    seq = _genome_with_att()
+    region = _region(1, len(seq))
+    junction = 100_000 + 18 + 100_000 + 18 + 100_000 + 1
+    anchor = 100_000 + 18 + 100_000 + 1
+    integrases = [("c1", junction - 500, junction - 200)]
+    cuts = sr.att_cuts(seq, region, ATT, 2, 5000, integrases, 10_000, [anchor])
+    used = [c for c in cuts if c["used"]]
+    assert [c["position"] for c in used] == [junction]
+    assert used[0]["method"] == "att" and used[0]["label"].endswith("/2mm")
+    # without an integrase nearby the same copy is reported but not used
+    none_used = sr.att_cuts(seq, region, ATT, 2, 5000, [], 10_000, [anchor])
+    assert all(not c["used"] for c in none_used)
+
+
+def test_a_stricter_mismatch_budget_misses_the_shared_junction():
+    """At <= 1 mismatch the 2-mismatch junction copy is not seen at all; the exact copy
+    elsewhere still is, which is why --att-max-mismatch defaults to 2."""
+    seq = _genome_with_att()
+    region = _region(1, len(seq))
+    anchor = 100_000 + 18 + 100_000 + 1
+    junction = 100_000 + 18 + 100_000 + 18 + 100_000 + 1
+    found = sr.att_cuts(seq, region, ATT, 1, 5000, [("c1", 1, 10)], 10_000, [anchor])
+    assert junction not in [c["position"] for c in found]
+    assert [c["position"] for c in found] == [100_001]
+
+
+def test_two_cuts_at_one_junction_are_merged():
+    """A tRNA and an att copy at the same junction must not cut twice."""
+    cuts = [sr.cut(1_339_485, "trna", "tRNA-Gly", 227, True, ""),
+            sr.cut(1_339_490, "att", f"{ATT}/0mm", 227, True, ""),
+            sr.cut(1_493_541, "att", f"{ATT}/2mm", 227, True, "")]
+    out = sr.dedupe(cuts, 1000)
+    used = [c for c in out if c["used"]]
+    assert [c["position"] for c in used] == [1_339_485, 1_493_541]
+    assert [c["reason"] for c in out if not c["used"]] == ["same junction as an earlier cut"]
+
+
+def test_split_by_records_the_rule_that_made_each_boundary():
+    region = _region(1000, 9000)
+    cuts = [sr.cut(4000, "trna", "tRNA-Gly", 100, True, ""),
+            sr.cut(7000, "att", f"{ATT}/2mm", 200, True, "")]
+    children, _ = sr.split_region(region, [], cuts)
+    assert [c["split_by"] for c in children] == ["trna", "trna+att", "att"]
+
+
+# --- refine_edges: trim a region back to its attachment site ---------------------------
+# Integration duplicates the att site, so a real element carries the same short sequence at
+# both ends. When one edge is right and the other is far out, the att at the good edge
+# locates the real one. ICE-GI6: 140,387 bp removed, published start recovered exactly.
+
+import refine_edges as re_
+
+
+def _att_genome(left_pad=50_000, elem=60_000, right_pad=90_000, att="TGGAGCGGGTGATGGGAA"):
+    """Host - att - element - att - host, with the region reaching far past the left att."""
+    import random
+    random.seed(7)
+    f = lambda n: "".join(random.choice("ACGT") for _ in range(n))
+    return f(left_pad) + att + f(elem) + att + f(right_pad), left_pad, elem, att
+
+
+def _genes(lo, hi, step=3000, module_at=None):
+    out = []
+    for i, s in enumerate(range(lo, hi, step)):
+        out.append({"region_id": "R1", "gene": f"g{i}", "contig": "c1", "start": str(s),
+                    "stop": str(s + 500), "strand": "+", "family": "f",
+                    "partition": "cloud"})
+    if module_at is not None:
+        out.append({"region_id": "R1", "gene": "virb4", "contig": "c1",
+                    "start": str(module_at), "stop": str(module_at + 900), "strand": "+",
+                    "family": "f", "partition": "cloud"})
+    return out
+
+
+def _args(**kw):
+    import argparse
+    d = dict(integrase_dist=500, att_min_len=15, att_window=60, att_tol=60, max_copies=2,
+             min_length=5000)
+    d.update(kw)
+    return argparse.Namespace(**d)
+
+
+def test_the_att_at_the_good_edge_locates_the_real_far_edge():
+    seq, left_pad, elem, att = _att_genome()
+    # the element is att..att; the region starts 50 kb too early but ends at the right att
+    att_l = left_pad + 1
+    region_hi = left_pad + len(att) + elem + len(att)
+    region = {"region_id": "R1", "genome": "g", "contig": "c1", "start": "1",
+              "end": str(region_hi), "length": str(region_hi), "n_orfs": "10",
+              "coordinates": f"1..{region_hi}"}
+    genes = _genes(1, region_hi, module_at=left_pad + 20_000)
+    integrases = [("c1", region_hi - 2000, region_hi - 300)]      # beside the right edge
+    new, logs = re_.refine(region, genes, {"c1": seq}, integrases,
+                           lambda gene: {"T4SS"} if gene == "virb4" else set(), _args())
+    assert new["att_trimmed"] is True
+    assert int(new["start"]) == att_l                 # the far edge recovered exactly
+    assert int(new["end"]) == region_hi
+    assert int(new["att_trim_left"]) == att_l - 1
+    assert [l["trimmed"] for l in logs if l["trimmed"]] == [True]
+
+
+def test_no_integrase_at_the_edge_means_no_trim():
+    seq, left_pad, elem, att = _att_genome()
+    region_hi = left_pad + len(att) + elem + len(att)
+    region = {"region_id": "R1", "genome": "g", "contig": "c1", "start": "1",
+              "end": str(region_hi), "length": str(region_hi), "n_orfs": "10",
+              "coordinates": f"1..{region_hi}"}
+    genes = _genes(1, region_hi, module_at=left_pad + 20_000)
+    far = [("c1", region_hi - 40_000, region_hi - 39_000)]        # 39 kb away
+    new, logs = re_.refine(region, genes, {"c1": seq}, far,
+                           lambda gene: {"T4SS"}, _args())
+    assert new["att_trimmed"] is False
+    assert all(not l["trimmed"] for l in logs)
+    assert any("no integrase within 500 bp" in l["reason"] for l in logs)
+
+
+def test_a_trim_that_would_remove_the_module_is_refused():
+    seq, left_pad, elem, att = _att_genome()
+    region_hi = left_pad + len(att) + elem + len(att)
+    region = {"region_id": "R1", "genome": "g", "contig": "c1", "start": "1",
+              "end": str(region_hi), "length": str(region_hi), "n_orfs": "10",
+              "coordinates": f"1..{region_hi}"}
+    genes = _genes(1, region_hi, module_at=1000)      # the only module is in the overhang
+    integrases = [("c1", region_hi - 2000, region_hi - 300)]
+    new, logs = re_.refine(region, genes, {"c1": seq}, integrases,
+                           lambda gene: {"T4SS"} if gene == "virb4" else set(), _args())
+    assert new["att_trimmed"] is False
+    assert any("no T4SS or relaxase left" in l["reason"] for l in logs)
+
+
+def test_refinement_never_grows_a_region():
+    seq, left_pad, elem, att = _att_genome()
+    region_hi = left_pad + len(att) + elem + len(att)
+    # a region that already equals the element: nothing to trim
+    region = {"region_id": "R1", "genome": "g", "contig": "c1", "start": str(left_pad + 1),
+              "end": str(region_hi), "length": str(region_hi - left_pad), "n_orfs": "5",
+              "coordinates": f"{left_pad + 1}..{region_hi}"}
+    genes = _genes(left_pad + 1, region_hi, module_at=left_pad + 20_000)
+    integrases = [("c1", region_hi - 2000, region_hi - 300)]
+    new, _ = re_.refine(region, genes, {"c1": seq}, integrases,
+                        lambda gene: {"T4SS"} if gene == "virb4" else set(), _args())
+    assert int(new["start"]) >= left_pad + 1 and int(new["end"]) <= region_hi
+
+
+def test_the_module_test_accepts_any_relaxase_family():
+    genes = _genes(1, 20_000, module_at=5000)
+    assert re_.has_module(genes, 1, 20_000, lambda g: {"MOBQ"} if g == "virb4" else set())
+    assert not re_.has_module(genes, 1, 20_000,
+                              lambda g: {"Tyr"} if g == "virb4" else set())
