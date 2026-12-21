@@ -27,11 +27,15 @@ mobility_genes: which of T4SS, dCONJ, MOB (relaxase), oriT were found, joined by
 
 Outputs (in --outdir):
   all_regions.tsv     every region with all evidence columns
-  ice_candidates.tsv  regions with evidence_count >= --min-evidence (default 2)
-                      AND at least one mobility marker (t4ss, relaxase or orit),
-                      so ICEs and IME candidates, but not e.g. prophages that
-                      only have atypical GC + DRs. Sorted by category,
-                      and evidence
+  ice_candidates.tsv  regions with at least one mobility marker (t4ss, relaxase,
+                      orit or translocase) AND evidence_count >= --min-evidence
+                      (default 2) -- so ICEs and IME candidates, but not e.g.
+                      prophages that only have atypical GC + DRs. The evidence
+                      threshold is waived when the marker is specific enough to
+                      stand alone: an oriT, a translocase, or a relaxase together
+                      with a (decayed) conjugation system. A bare relaxase or a
+                      bare T4SS still needs a second evidence type.
+                      Sorted by category, and evidence
   ice_fasta/          FASTA of each candidate region (copied from regions/fasta)
 start/end: region edges after merging RGPs and extending over mobility genes
 (rgp_start/rgp_end: the PPanGGOLiN edges; extended_left/right: genes added).
@@ -96,6 +100,23 @@ def region_spot_genomes(spot_ids, counts):
     return max(counts.get(s, 1) for s in str(spot_ids).split(";"))
 
 
+def sole_marker_ok(df):
+    """Mobility markers trusted enough to stand without corroborating evidence.
+
+    An oriT is a short, specific transfer signature, and a translocase that survives the
+    FtsK alpha/gamma and length filters is the AICE/Mollicute motor (degenerate TraE
+    included: the validated M. hominis ICEs are found that way). A relaxase backed by a
+    conjugation system, including a decayed one, is a decayed ICE.
+
+    A bare relaxase or a bare T4SS is deliberately not enough. Both are common in regions
+    that are not elements (relaxase in 20% of all benchmark regions, T4SS in 15%), and a
+    conjugation gene with no integrase, no tRNA, no direct repeat and ordinary GC is more
+    often host or plasmid machinery than an integrated element. See docs/benchmark.md.
+    """
+    dconj = df["dconj_systems"].fillna("").astype(str).str.strip().ne("")
+    return df["orit"] | df["translocase"] | (df["relaxase"] & dconj)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -105,7 +126,9 @@ def main():
     ap.add_argument("-o", "--outdir", help="default: <results>/final")
     ap.add_argument("--ppanggolin", help="PPanGGOLiN folder (default: <results>/ppanggolin)")
     ap.add_argument("--min-evidence", type=int, default=2,
-                    help="min evidence_count for ice_candidates.tsv (default: 2)")
+                    help="min evidence_count for ice_candidates.tsv (default: 2); waived for a "
+                         "region whose mobility marker is an oriT, a translocase, or a relaxase "
+                         "with a (decayed) conjugation system")
     ap.add_argument("--gc-z", type=float, default=2.0,
                     help="|GC z-score| at or above which GC counts as atypical (default: 2)")
     args = ap.parse_args()
@@ -179,7 +202,11 @@ def main():
     df.to_csv(out / "all_regions.tsv", sep="\t", index=False)
 
     mobility = df["t4ss"] | df["relaxase"] | df["orit"] | df["translocase"]
-    ice = df[(df["evidence_count"] >= args.min_evidence) & mobility]
+    if len(df):
+        enough = (df["evidence_count"] >= args.min_evidence) | sole_marker_ok(df)
+    else:
+        enough = pd.Series(dtype=bool)
+    ice = df[enough & mobility]
     ice.to_csv(out / "ice_candidates.tsv", sep="\t", index=False)
     fasta_out = out / "ice_fasta"
     if fasta_out.exists():

@@ -240,6 +240,59 @@ its att site. **Non-detection (8) is now the largest cause, with the mobility fi
 second** — the tool either never sees the element, or sees it and then drops it; mis-drawn
 boundaries are no longer the main failure.
 
+### How the `--min-evidence` waiver was chosen
+
+Of the elements diagnosed `filtered_out`, three were not blocked by the mobility filter at
+all — they carry a mobility marker and were dropped by `--min-evidence 2`:
+
+| element | jaccard | sole evidence |
+|---|---|---|
+| ICE-DQ | 0.52 | `orit` |
+| ICEHo35-II | 0.84 | `translocase` (degenerate TraE) |
+| ICEHo4235-II | 0.93 | `translocase` (degenerate TraE) |
+
+Letting a lone mobility marker satisfy the threshold would admit 23 regions across the
+benchmark, 10 of them in focal genomes. Those 10 were pulled out as FASTA and inspected by
+hand (BLAST against NCBI); the verdicts fall exactly along the marker type:
+
+| sole marker | focal | comparator | verdict on the focal regions |
+|---|---|---|---|
+| oriT | 2 | 2 | *P. syringae* a real element, *B. petrii* plausible |
+| translocase | 2 | 2 | both are the validated *M. hominis* ICEs |
+| relaxase **+ dCONJ** | 3 | 2 | the three 46.6 kb *S. agalactiae* copies, real |
+| relaxase alone | 2 | 1 | *C. difficile*, *M. ciceri*: not elements |
+| T4SS alone | 1 | 6 | *M. ciceri*: not an element |
+
+So the waiver is restricted to the markers that stood up: **a lone oriT, a lone translocase,
+or a relaxase backed by a conjugation system (complete or decayed)**. A bare relaxase or a
+bare T4SS still needs a second evidence type. That admits 13 of the 23 regions (7 focal,
+6 comparator) and leaves out all three focal regions judged not to be elements — 6 of the 10
+it excludes are comparator T4SS-only regions.
+
+This also matches how discriminating each signal is. Over the 57 regions that match a
+validated element, against all 3,705 regions:
+
+| signal | in validated elements | in all regions | enrichment |
+|---|---|---|---|
+| T4SS | 72% | 14.8% | 4.9x |
+| translocase | 33% | 7.1% | 4.7x |
+| oriT | 33% | 7.6% | 4.4x |
+| relaxase | 79% | 20.2% | 3.9x |
+| integrase | 84% | 43.4% | 1.9x |
+| tRNA | 42% | 23.6% | 1.8x |
+| direct repeat | 46% | 26.2% | 1.7x |
+| atypical GC | 54% | 35.0% | 1.6x |
+
+**The mobility markers are the discriminating ones; DR and tRNA are the weakest.** That is
+worth stating plainly, because the opposite is easy to assume: a DR pair is the *best
+boundary* signal there is (regions with a DR at both edges hit 6 of 6, median jaccard 1.00),
+but it says little about whether the region is an element, since a quarter of all regions
+carry one. Dropping the mobility requirement for `integrase+DR+tRNA` regions was measured and
+rejected: it would add 180 candidates (+20%) to recover one element, against 13 for three.
+
+The headline numbers above predate this change; the waiver was verified on unit tests and on
+the `data/test` end-to-end expectations (unchanged), not yet by a re-run of the full sweep.
+
 ### The systematic weaknesses, and what is left of them
 
 Five were identified in the first full run. Three have been addressed; the numbers below

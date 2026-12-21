@@ -154,7 +154,7 @@ The final result is `results/test/combined/ice_candidates.tsv` (see [Output](#ou
 | `--extend-gap` | 3 | extend region edges over a relaxase / conjugation / integrase gene at most this many genes outside the edge; 0 = off |
 | `--trim-gap` | 3 | cut a region back to an inner tRNA/tmRNA that has a Tyr/Ser integrase at most this many genes inside it; 0 = off |
 | `--max-contig-frac` | 0.9 | drop regions that cover at least this fraction of their contig (whole plasmids) |
-| `--min-evidence` | 2 | minimum evidence count (of 8) for `ice_candidates.tsv` |
+| `--min-evidence` | 2 | minimum evidence count (of 8) for `ice_candidates.tsv`; waived for a lone oriT or translocase, or a relaxase with a (decayed) conjugation system |
 | `--orit-min-cov` | 0.7 | an oriT hit must cover this fraction of its HMM profile |
 | `--orit-max-evalue` | 0.01 | maximum E-value of an oriT hit |
 | `--gc-flank` | 35000 | bp up- and downstream used for flank GC |
@@ -259,9 +259,19 @@ without a relaxase.
 - `ice_fasta/`: genomic sequence of each candidate
 - `versions.txt`: tool versions, seeds and settings of every step
 
-A candidate has evidence count ≥ `--min-evidence` **and** at least one mobility
-marker (T4SS, relaxase or oriT): ICE, dICE, IME and iOriT candidates, plus
-`other` combinations.
+A candidate has at least one mobility marker (T4SS, relaxase, oriT or
+translocase) **and** evidence count ≥ `--min-evidence`: ICE, dICE, IME and iOriT
+candidates, plus `other` combinations.
+
+The evidence threshold is **waived** when the mobility marker is specific enough to
+stand on its own — an oriT, a translocase (degenerate TraE included), or a relaxase
+together with a conjugation system, decayed (`dCONJ`) or complete. A bare relaxase or
+a bare T4SS still needs a second evidence type: both are common in regions that are
+not elements (in the benchmark, a relaxase in 20% of all regions and a T4SS in 15%),
+whereas a conjugation gene with no integrase, no tRNA, no direct repeat and ordinary
+GC is more often host or plasmid machinery than an integrated element. The waiver
+recovers three validated elements (ICE-DQ, ICEHo35-II, ICEHo4235-II) and adds about
+one candidate per five genomes; see `docs/benchmark.md`.
 
 Per mode, `<outdir>/spots/` and `<outdir>/markers/` have the same layout:
 `final/` (`ice_candidates.tsv`, `all_regions.tsv` = every region with all
@@ -390,11 +400,12 @@ python scripts/benchmark/score_species.py 1423_Bacillus_subtilis
   in hosts with no TraB or TraE; separating those needs host taxonomy, which the pipeline
   is not given.
 - **The mobility filter loses well-delineated elements.** Seven benchmark elements were
-  delineated at jaccard 0.53-0.97 and kept out of `ice_candidates.tsv` because their region
-  carries no recognised T4SS, relaxase, oriT or translocase (`category = none`). With
-  boundary errors largely fixed, this is now the second-largest cause of lost hits after
-  outright non-detection. Recall is limited by the profiles, not by the delineation;
-  `all_regions.tsv` is where such elements can still be found.
+  delineated at jaccard 0.53-0.97 and kept out of `ice_candidates.tsv`; three of them
+  (ICE-DQ, ICEHo35-II, ICEHo4235-II) are recovered by the `--min-evidence` waiver above,
+  and the remaining four carry no recognised T4SS, relaxase, oriT or translocase at all
+  (`category = none`). With boundary errors largely fixed, this is the second-largest
+  cause of lost hits after outright non-detection. Recall is limited by the profiles, not
+  by the delineation; `all_regions.tsv` is where such elements can still be found.
 - **Elements under ~20 kb are usually swallowed** by the larger region they sit in
   (benchmark: 3 of 9 hit, against 18 of 20 for 50-100 kb elements). Splitting and att-trimming
   help only where an integration site or an att copy is detectable inside the region.

@@ -1247,3 +1247,91 @@ def test_the_module_test_accepts_any_relaxase_family():
     assert re_.has_module(genes, 1, 20_000, lambda g: {"MOBQ"} if g == "virb4" else set())
     assert not re_.has_module(genes, 1, 20_000,
                               lambda g: {"Tyr"} if g == "virb4" else set())
+
+
+# --- the --min-evidence waiver for a specific mobility marker --------------------------
+
+def _marker_frame(**cols):
+    """One region, no evidence except what cols sets."""
+    base = {"orit": False, "translocase": False, "relaxase": False, "t4ss": False,
+            "dconj_systems": ""}
+    base.update(cols)
+    return pd.DataFrame([base])
+
+
+def test_a_lone_orit_waives_the_evidence_threshold():
+    assert build_table.sole_marker_ok(_marker_frame(orit=True)).iloc[0]
+
+
+def test_a_lone_translocase_waives_the_evidence_threshold():
+    # includes a degenerate TraE: the validated M. hominis ICEs are found that way
+    assert build_table.sole_marker_ok(_marker_frame(translocase=True)).iloc[0]
+
+
+def test_a_relaxase_with_a_decayed_conjugation_system_waives_the_threshold():
+    df = _marker_frame(relaxase=True, dconj_systems="dCONJ_typeT:c_dCONJ_typeT_16")
+    assert build_table.sole_marker_ok(df).iloc[0]
+
+
+def test_a_bare_relaxase_does_not_waive_the_threshold():
+    assert not build_table.sole_marker_ok(_marker_frame(relaxase=True)).iloc[0]
+    # an empty string and a missing value both mean "no system"
+    assert not build_table.sole_marker_ok(_marker_frame(relaxase=True,
+                                                        dconj_systems=None)).iloc[0]
+
+
+def test_a_bare_t4ss_does_not_waive_the_threshold():
+    assert not build_table.sole_marker_ok(_marker_frame(t4ss=True)).iloc[0]
+
+
+def test_the_waiver_lets_a_single_orit_region_through_the_candidate_filter(tmp_path):
+    """End to end: one region with an oriT and nothing else is a candidate at
+    --min-evidence 2, while one with a bare relaxase is not."""
+    res = tmp_path / "run"
+    def tsv(rel, rows):
+        path = res / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        pd.DataFrame(rows).to_csv(path, sep="\t", index=False)
+    rid = ["R_orit", "R_mob"]
+    tsv("regions/regions.tsv", [{"region_id": r, "spot_id": "spot_1", "genome": "g", "contig": "c",
+                                 "contig_length": 1000, "start": 1, "end": 100, "length": 100,
+                                 "n_orfs": 10, "coordinates": "1..100", "contig_border": False,
+                                 "whole_contig": False, "rgp_ids": r, "n_merged": 1,
+                                 "rgp_start": 1, "rgp_end": 100, "extended_left": 0,
+                                 "extended_right": 0, "extended_by": "", "trimmed_left": 0,
+                                 "trimmed_right": 0} for r in rid])
+    tsv("conjugation/conjugation.tsv", [
+        {"region_id": r, "conj_system": False, "conj_systems": "", "dconj_system": False,
+         "dconj_systems": "", "relaxase": r == "R_mob", "relaxase_types": "MOBC" if r == "R_mob" else "",
+         "t4cp": False, "virb4": False, "n_conj_hits": 0} for r in rid])
+    tsv("orit/orit.tsv", [{"region_id": r, "orit": r == "R_orit", "n_orit_hits": 0,
+                           "orit_profiles": "", "orit_best_evalue": ""} for r in rid])
+    tsv("gc/gc.tsv", [{"region_id": r, "region_gc": .5, "genome_gc": .5, "gc_diff": 0,
+                       "gc_zscore": 0, "flank_up_gc": .5, "flank_down_gc": .5, "flank_gc": .5,
+                       "gc_diff_flank": 0} for r in rid])
+    tsv("dr/dr.tsv", [{**dict.fromkeys(direct_repeats.FIELDS), "region_id": r, "dr": False}
+                      for r in rid])
+    tsv("integrase/integrase.tsv", [{"region_id": r, "integrase": False, "integrase_types": "",
+                                     "n_integrases": 0, "integrase_end_dist": "",
+                                     "dde_transposase": False} for r in rid])
+    tsv("trna/trna.tsv", [{"region_id": r, "trna": False, "trna_name": "", "trna_end": "",
+                           "trna_dist": "", "trna_dr_overlap": False} for r in rid])
+    tsv("translocase/translocase.tsv", [
+        {"region_id": r, "translocase": False, "translocase_rule": "",
+         "translocase_degenerate": False, "n_translocase": 0, "translocase_genes": "",
+         "translocase_max_len": "", "translocase_max_score": ""} for r in rid])
+    tsv("ppanggolin/spots.tsv", [{"spot_id": "spot_1", "rgp_id": r} for r in rid])
+    tsv("ppanggolin/regions_of_genomic_plasticity.tsv",
+        [{"region": r, "genome": "g"} for r in rid])
+    for r in rid:
+        (res / "regions" / "fasta").mkdir(parents=True, exist_ok=True)
+        (res / "regions" / "fasta" / f"{r}.fasta").write_text(f">{r}\nACGT\n")
+    argv = sys.argv
+    sys.argv = ["build_table.py", "--results", str(res)]
+    try:
+        build_table.main()
+    finally:
+        sys.argv = argv
+    cand = pd.read_csv(res / "final" / "ice_candidates.tsv", sep="\t")
+    assert list(cand["region_id"]) == ["R_orit"]
+    assert int(cand["evidence_count"].iloc[0]) == 1
