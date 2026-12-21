@@ -12,6 +12,7 @@ import pytest
 import build_table
 import common
 import extract_regions
+import filter_integrase_hits
 import gc_content
 import make_fasta_list
 import summarize_orit
@@ -1420,3 +1421,34 @@ def test_an_att_pair_on_a_trna_stands_in_for_the_integrase_in_the_trab_rule(tmp_
     assert bool(with_att["translocase"]) and with_att["translocase_rule"] == "traB"
     without = run([{"region_id": "R1", "trna_adjacent": True, "trna_dr_overlap": False}])
     assert not bool(without["translocase"])        # no integrase, no att, not a Mollicute
+
+
+# --- the integrase sequence-GA filter --------------------------------------------------
+
+def test_sequence_cutoffs_reads_only_the_first_ga_number(tmp_path):
+    hmm = tmp_path / "x.hmm"
+    hmm.write_text("ACC   PF00589.28\nGA    27.1 27.1;\nACC   PF07508.21\nGA    21.1 21.0;\n")
+    assert filter_integrase_hits.sequence_cutoffs(hmm) == {"PF00589": 27.1, "PF07508": 21.1}
+
+
+def test_the_filter_keeps_a_hit_that_clears_the_sequence_ga_but_not_the_domain_ga():
+    """SLP1's integrase: sequence 27.7 >= 27.1, best domain 24.8 < 27.1."""
+    def row(seq_score, dom_score, acc="PF00589.28"):
+        f = ["-"] * 23
+        f[0], f[2], f[3], f[4] = "prot", "455", "Phage_integrase", acc
+        f[6], f[7], f[13] = "1.9e-09", str(seq_score), str(dom_score)
+        return " ".join(f) + "\n"
+    ga = {"PF00589": 27.1}
+    kept = filter_integrase_hits.filter_domtbl([row(27.7, 24.8)], ga)
+    assert len(kept) == 1                      # the SLP1 case survives
+    assert filter_integrase_hits.filter_domtbl([row(26.9, 24.8)], ga) == []   # below seq GA
+    assert len(filter_integrase_hits.filter_domtbl([row(40.0, 39.0)], ga)) == 1
+
+
+def test_the_filter_keeps_comments_and_drops_profiles_with_no_cutoff():
+    header = "# target name        accession  tlen query name\n"
+    f = ["-"] * 23
+    f[0], f[2], f[3], f[4], f[7], f[13] = "p", "100", "Unknown", "PF99999.1", "99.0", "99.0"
+    rows = [header, " ".join(f) + "\n"]
+    out = filter_integrase_hits.filter_domtbl(rows, {"PF00589": 27.1})
+    assert out == [header]                     # unknown profile: no cutoff, not kept

@@ -59,7 +59,19 @@ Approach (after Cury et al. 2017 and Ares-Arroyo et al. 2026; see [References](#
    - a **conjugation system** (T4SS): MacSyFinder + CONJScan, chromosome models
    - a **relaxase** (MOB families, from the same CONJScan run)
    - an **integrase**: tyrosine (Pfam PF00589) or serine (PF00239, PF07508)
-     recombinase, hmmsearch with Pfam gathering thresholds. DDE transposases
+     recombinase. hmmsearch runs permissively (`-E 10`) and
+     `filter_integrase_hits.py` then applies Pfam's curated **sequence** gathering
+     threshold. The **per-domain** threshold that `--cut_ga` also enforces is
+     deliberately not applied: it exists to stop a long protein from qualifying by
+     summing scattered weak matches, but it also rejects diverged recombinases whose
+     match is spread over the profile. SLP1's integrase is one (455 aa, E = 1.9e-09,
+     sequence score 27.7 against a sequence GA of 27.1, best domain 24.8 against a
+     domain GA of 27.1). Across the 260 benchmark proteomes this admits 69 further
+     proteins to 3,582 (+1.9%), median 469 aa and none over 1000 aa, so the
+     accumulation artefact the domain test guards against does not appear.
+     `--cut_nc` would not help: for all four profiles Pfam's noise cutoff sits
+     0.1 bits below the gathering threshold. The raw search is kept under
+     `integrase/hmmsearch/raw/`. DDE transposases
      (PF00665) are reported but not counted: IS elements carry them everywhere
      (193 hits in the 5 test genomes vs 58 tyrosine/serine recombinases)
    - an **origin of transfer (oriT)**: nhmmscan with oriT DNA profiles, filtered on
