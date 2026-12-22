@@ -167,6 +167,9 @@ The final result is `results/test/combined/ice_candidates.tsv` (see [Output](#ou
 | Option | Default | Meaning |
 |---|---|---|
 | `--mode` | `both` | `spots`, `markers` or `both` (spots first, markers adds what spot mode cannot see); see [Marker mode](#marker-mode-conserved-elements) |
+| `--density-threshold` | 0.80 | coding density below which the fallback genetic code is tried; see [Genetic code](#genetic-code) |
+| `--fallback-table` | 4 | genetic code tried when the density is low (4 = Mollicute) |
+| `--translation-table` | auto | force one genetic code and skip the density check |
 | `--no-pangenome` | off | single-genome mode: annotate with pyrodigal instead of running PPanGGOLiN, marker mode only. Selected automatically for a one-genome input; see [Single-genome mode](#single-genome-mode) |
 | `--seed-gap` | 30 | markers: cluster mobility genes at most this many genes apart |
 | `--min-markers` | 2 | markers: minimum distinct marker types (conj, relaxase, integrase, oriT; a relaxase or a translocase is enough on its own) |
@@ -386,15 +389,15 @@ Result over 49 species groups (73 scored elements):
 
 | | |
 |---|---|
-| Reciprocal hit (>= 50% both ways) | **55/73 (75%)** |
-| Found at all (>= 10% or >= 1 kb overlap) | 64/73 (88%) |
-| Median \|Δstart\| / \|Δend\| of hits | **407 bp / 334 bp** |
-| Best by element size | 50-100 kb: 20/22 (91%); > 100 kb: 17/23 (74%); < 20 kb: 4/9 |
+| Reciprocal hit (>= 50% both ways) | **52/73 (71%)** |
+| Found at all (>= 10% or >= 1 kb overlap) | 60/73 (82%) |
+| Median \|Δstart\| / \|Δend\| of hits | **309 bp / 316 bp** |
+| Best by element size | 50-100 kb: 19/22 (86%); > 100 kb: 17/23 (74%); < 20 kb: 4/9 |
 | Best boundary signal | both edges from a direct repeat: median jaccard 1.00 |
 | Spot-mode calls | 42/46 (91%) hit; marker-mode calls 13/18 (72%) |
 
-Of the 18 non-hits, 10 are the *Mesorhizobium* symbiosis islands and 3 are the
-*M. agalactiae* ICEA copies; outside those two genera the tool misses 5 elements. The known
+Of the 21 non-hits, 8 are the *Mesorhizobium* symbiosis islands and 6 are Mollicute ICEs;
+outside those two genera the tool misses 7 elements. The known
 weaknesses are listed in [Limitations](#limitations) and analysed in `docs/benchmark.md`.
 
 ```bash
@@ -403,6 +406,33 @@ python scripts/benchmark/make_groups.py
 python scripts/benchmark/run_species.py 1423_Bacillus_subtilis --cpu 8
 python scripts/benchmark/score_species.py 1423_Bacillus_subtilis
 ```
+
+## Genetic code
+
+Prodigal, pyrodigal and PPanGGOLiN all default to translation table 11. That is right for
+most bacteria and wrong for Mollicutes and a few other lineages, which read UGA as tryptophan
+rather than as a stop: annotating those with table 11 truncates a gene at every in-frame UGA,
+and half-length proteins fall below the HMM thresholds this tool depends on, so mobility
+genes are missed or called degenerate.
+
+ICE-detector picks the code per genome, from coding density alone, before anything is
+annotated (`pick_translation_table.py`, written to `annotation/translation_table.tsv`):
+
+1. measure coding density with table 11;
+2. if it is at least `--density-threshold` (0.80), keep table 11 and stop;
+3. otherwise measure again with `--fallback-table` (4) and keep whichever is denser.
+
+A correctly annotated bacterial genome is ~85-90% coding, and one annotated with the wrong
+code falls well below that. On *Mycoplasma agalactiae* table 11 gives 1,728 genes of median
+101 aa at 68.7% density, against 831 genes of median 301 aa at 88.9% with table 4. A genome
+that is merely unusual - draft, repeat-rich - also fails the threshold, but then table 4 does
+not improve it either and table 11 is kept, so nothing is lost but the time of one extra
+pyrodigal training.
+
+No taxonomy is consulted, so the tool behaves the same way whatever organism it is given.
+PPanGGOLiN annotates a whole run with a single table, so when genomes in one run disagree the
+majority wins and the run logs a warning; genomes of different genetic codes do not belong in
+one pangenome in the first place.
 
 ## Single-genome mode
 
@@ -447,8 +477,17 @@ probable prophages.
   Neighbouring RGPs are merged by gene distance only, so two separate elements
   that sit within `--merge-gap` genes of each other, with no tRNA between them,
   also end up in one region (check `rgp_ids`).
-- **Mollicute genomes are annotated with the wrong genetic code.** Mollicutes use
-  translation table 4 (UGA = Trp), and both pyrodigal and PPanGGOLiN default to table 11, so
+- **Mollicute ICEs are looked for with the wrong marker.** All 7 in the benchmark are
+  delineated correctly and then filtered out for want of evidence. They carry no
+  FtsK/SpoIIIE translocase: the minimal Mycoplasma ICE backbone is CDS1, CDS5 (a TraG/VirD4
+  coupling protein), CDS17 (a TraE/VirB4 ATPase) and CDS22 (a DDE transposase). The PF01580
+  hits the tool does find in them match only 15-32% of the model at 16-22 bits and are
+  spurious, while PF02534 (`T4SS-DNA_transf`, the coupling protein) hits one 468 aa protein
+  inside 6 of the 7 elements at 84-146 bits - a profile the tool does not yet search.
+  MacSyFinder does not supply it because CONJScan calls whole systems and a minimal,
+  divergent Mollicute T4SS never reaches its quorum.
+- **The genetic code is chosen from coding density** (see [Genetic code](#genetic-code)). Mollicutes use
+  Mollicutes use translation table 4 (UGA = Trp), and pyrodigal and PPanGGOLiN default to 11, so
   every UGA truncates a gene. On *M. agalactiae* that gives 1,728 genes of median 101 aa at
   68.7% coding density, against 831 of median 301 aa at 88.9% with table 4 — the proteome is
   split roughly in half. This is why its three ICEA elements are missed: their TraE

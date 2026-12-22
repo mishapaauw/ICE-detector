@@ -20,7 +20,8 @@ The final result is always combined/ice_candidates.tsv (combine_modes.py).
 
 Steps (each writes its own subfolder with versions.txt):
     1. genomes.fasta.list  (make_fasta_list.py) + input_contigs.tsv
-    2. ppanggolin/          (run_ppanggolin.sh)
+    1b. annotation/        (pick_translation_table.py) - the genetic code to annotate with
+    2. ppanggolin/          (run_ppanggolin.sh, or annotate_genomes.py with --no-pangenome)
     3. whole-genome searches, shared by both modes:
        trna/ (predict_trnas.py), conjugation/ (detect_conjugation.sh: MacSyFinder),
        integrase/ (detect_integrase.sh: hmmsearch), translocase/
@@ -133,6 +134,13 @@ def main():
                     help="min fraction of the oriT profile a hit must cover (default: 0.7)")
     ap.add_argument("--orit-max-evalue", type=float, default=0.01,
                     help="max E-value for oriT hits (default: 0.01)")
+    ap.add_argument("--density-threshold", type=float, default=0.80,
+                    help="coding density below which the fallback genetic code is tried "
+                         "(default: 0.80)")
+    ap.add_argument("--fallback-table", type=int, default=4,
+                    help="genetic code tried when the density is low (default: 4, Mollicute)")
+    ap.add_argument("--translation-table", type=int,
+                    help="force this genetic code and skip the density check")
     ap.add_argument("--no-pangenome", action="store_true",
                     help="single-genome mode: annotate with pyrodigal (annotate_genomes.py) "
                          "instead of running PPanGGOLiN, and use marker mode only. "
@@ -275,12 +283,25 @@ def whole_genome_steps(args, out, logs, fasta_list):
               f"pangenome, switching to --no-pangenome (marker mode)")
         args.no_pangenome = True
         args.mode = "markers"
+    # Which genetic code to annotate with, decided from coding density (table 11 is wrong
+    # for Mollicutes and truncates every gene at an in-frame UGA).
+    tt_dir = out / "annotation"
+    cmd = [py, SCRIPTS / "pick_translation_table.py", "--fasta-list", fasta_list,
+           "-o", tt_dir, "--density-threshold", args.density_threshold,
+           "--fallback-table", args.fallback_table]
+    if args.translation_table:
+        cmd += ["--translation-table", args.translation_table]
+    run(cmd, logs / "pick_translation_table.log")
+    table = (tt_dir / "chosen_table.txt").read_text().strip()
+
     if args.no_pangenome:
         run([py, SCRIPTS / "annotate_genomes.py", "--fasta-list", fasta_list,
-             "-o", out / "ppanggolin", "--proteins", out / "conjugation" / "proteins"],
+             "-o", out / "ppanggolin", "--proteins", out / "conjugation" / "proteins",
+             "--translation-table", table],
             logs / "annotate_genomes.log")
     elif not args.skip_ppanggolin:
-        run(["bash", SCRIPTS / "run_ppanggolin.sh", fasta_list, out / "ppanggolin", args.cpu],
+        run(["bash", SCRIPTS / "run_ppanggolin.sh", fasta_list, out / "ppanggolin",
+             args.cpu, table],
             logs / "ppanggolin.log")
 
     run([py, SCRIPTS / "predict_trnas.py", "--fasta-list", fasta_list, "-o", out / "trna"],
@@ -289,7 +310,8 @@ def whole_genome_steps(args, out, logs, fasta_list):
     conj = out / "conjugation"
     if not args.skip_macsyfinder:
         run(["bash", SCRIPTS / "detect_conjugation.sh", out / "ppanggolin", conj, args.cpu,
-             args.models_dir, "linear" if args.linear else "circular"],
+             args.models_dir, "linear" if args.linear else "circular",
+             "no" if args.no_pangenome else "yes"],
             logs / "detect_conjugation.log")
     if not args.skip_hmmsearch:
         run(["bash", SCRIPTS / "detect_integrase.sh", conj / "proteins", out / "integrase",

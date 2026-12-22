@@ -16,6 +16,7 @@ import extract_regions
 import filter_integrase_hits
 import gc_content
 import make_fasta_list
+import pick_translation_table
 import summarize_orit
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1510,3 +1511,54 @@ def test_gene_rows_numbers_genes_like_ppanggolin():
     assert [r["gene"] for r in rows] == ["GCA_1_CDS_0001", "GCA_1_CDS_0002"]
     assert [r["strand"] for r in rows] == ["+", "-"]
     assert rows[0]["start"] == 10 and rows[0]["stop"] == 100
+
+
+# --- pick_translation_table: the rule, not the gene calling -------------------------
+
+def test_choose_table_keeps_the_default_above_the_threshold():
+    # a normal bacterial genome: fallback is never even measured
+    which, reason = pick_translation_table.choose_table(0.854, None, 0.80)
+    assert which == "default"
+    assert "85.4%" in reason and ">= 80%" in reason
+
+
+def test_choose_table_switches_when_the_fallback_is_denser():
+    # the M. agalactiae case: 68.7% at table 11, 88.9% at table 4
+    which, reason = pick_translation_table.choose_table(0.687, 0.889, 0.80)
+    assert which == "fallback"
+    assert "88.9%" in reason
+
+
+def test_choose_table_rolls_back_when_the_fallback_is_no_better():
+    # a merely unusual genome - draft, repeat-rich - keeps table 11
+    assert pick_translation_table.choose_table(0.70, 0.61, 0.80)[0] == "default"
+    # any improvement counts, but an exact tie is not an improvement
+    assert pick_translation_table.choose_table(0.70, 0.70, 0.80)[0] == "default"
+    assert pick_translation_table.choose_table(0.70, 0.7001, 0.80)[0] == "fallback"
+
+
+def test_choose_table_keeps_the_default_when_the_fallback_was_not_measured():
+    which, reason = pick_translation_table.choose_table(0.70, None, 0.80)
+    assert which == "default" and "not measured" in reason
+
+
+def test_majority_table_wins_and_ties_go_to_the_lower_table():
+    assert pick_translation_table.majority_table([11, 11, 4]) == 11
+    assert pick_translation_table.majority_table([4, 4, 11]) == 4
+    assert pick_translation_table.majority_table([4, 11]) == 4        # tie -> lower
+    assert pick_translation_table.majority_table([11]) == 11
+
+
+def test_coding_density_is_higher_with_the_right_code(tmp_path):
+    # A synthetic ORF whose only in-frame TGA is internal: read as a stop under table 11,
+    # as tryptophan under table 4, so table 4 should cover at least as much sequence.
+    import random
+    random.seed(0)
+    codons = [c for c in ("ATG", "AAA", "GGC", "TTT", "CTG", "GAT", "TGG", "CGC")]
+    orf = "ATG" + "".join(random.choice(codons) for _ in range(400)) + "TGA" \
+          + "".join(random.choice(codons) for _ in range(400)) + "TAA"
+    seq = ("ATGC" * 500) + orf * 12 + ("ATGC" * 500)
+    d11 = pick_translation_table.coding_density([seq], 11)
+    d4 = pick_translation_table.coding_density([seq], 4)
+    assert 0.0 <= d11 <= 1.0 and 0.0 <= d4 <= 1.0
+    assert d4 >= d11

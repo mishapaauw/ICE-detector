@@ -48,11 +48,12 @@ TABLE_COLS = ["gene", "contig", "start", "stop", "strand", "family", "nb_copy_in
 MIN_TRAIN_BP = 20000
 
 
-def annotate(contigs, meta=False):
+def annotate(contigs, meta=False, translation_table=11):
     """contig -> list of pyrodigal genes, using one model trained on the whole genome."""
     finder = pyrodigal.GeneFinder(meta=meta)
     if not meta:
-        finder.train(*[str(s) for s in contigs.values()])
+        finder.train(*[str(s) for s in contigs.values()],
+                     translation_table=translation_table)
     return {name: finder.find_genes(str(seq)) for name, seq in contigs.items()}
 
 
@@ -85,6 +86,9 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--fasta-list", required=True, help="<genome>\\t<path> per line")
     ap.add_argument("-o", "--outdir", required=True, help="written in PPanGGOLiN's layout")
+    ap.add_argument("--translation-table", type=int, default=11,
+                    help="genetic code to call and translate genes with (default: 11); "
+                         "pick_translation_table.py chooses it")
     ap.add_argument("--proteins", help="protein output folder (default: <outdir>/../conjugation"
                                        "/proteins, where detect_conjugation.sh looks)")
     args = ap.parse_args()
@@ -100,7 +104,8 @@ def main():
         contigs = {r.id: r.seq for r in SeqIO.parse(path, "fasta")}
         total = sum(len(s) for s in contigs.values())
         meta = total < MIN_TRAIN_BP
-        genes_by_contig = annotate(contigs, meta=meta)
+        genes_by_contig = annotate(contigs, meta=meta,
+                                   translation_table=args.translation_table)
         rows = gene_rows(genome, genes_by_contig)
         n_genes += len(rows)
         with open(out / "table" / f"{genome}.tsv", "w", newline="") as fh:
@@ -114,13 +119,15 @@ def main():
             for g in genes:
                 i += 1
                 by_contig.setdefault(contig, []).append(
-                    (f"{genome}_CDS_{i:04d}", g.translate().rstrip("*")))
+                    (f"{genome}_CDS_{i:04d}",
+                     g.translate(translation_table=args.translation_table).rstrip("*")))
         for contig, recs in by_contig.items():
             write_faa(prot / "by_contig" / genome / f"{contig}.faa", recs)
         write_faa(prot / f"{genome}.faa",
                   [r for recs in by_contig.values() for r in recs])
         print(f"{genome}: {len(rows)} genes on {len(contigs)} contig(s), "
-              f"{total:,} bp{' (metagenomic model: short input)' if meta else ''}", flush=True)
+              f"{total:,} bp, table {args.translation_table}"
+              f"{' (metagenomic model: short input)' if meta else ''}", flush=True)
 
     # Empty spot/RGP tables: there is no pangenome, so there are no spots or RGPs, but
     # build_table.py reads both and expects the headers.
