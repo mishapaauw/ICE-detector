@@ -136,21 +136,23 @@ def keep_cluster(cluster, min_markers):
     return len(other) >= min_markers and bool(other & MOBILITY_TYPES)
 
 
-def translocase_markers(hmmsearch_dir, hmm, max_len, min_score):
+def translocase_markers(hmmsearch_dir, hmm, max_len, min_score, msf_dir=None):
     """genome -> {gene} of FtsK-family translocases kept by the translocase filters.
 
     Same rule as summarize_translocase.py, which is imported rather than reimplemented so
     the seed and the evidence column can never disagree.
     """
     from summarize_integrase import read_domtbl
-    from summarize_translocase import TRANSLOCASE_ROLES, candidate_translocases, ga_cutoff
+    from summarize_translocase import (TRANSLOCASE_ROLES, candidate_translocases,
+                                       conjugation_system_genes, ga_cutoff)
     ga = {acc: ga_cutoff(hmm, acc) for acc in TRANSLOCASE_ROLES}
     hits = []
     for tbl in sorted(Path(hmmsearch_dir).glob("*.domtbl")):
         for h in read_domtbl(tbl):
             if h["accession"] in TRANSLOCASE_ROLES:
                 hits.append({"genome": tbl.stem, **h})
-    verdict, _, _ = candidate_translocases(hits, max_len, ga, min_score)
+    verdict, _, _ = candidate_translocases(hits, max_len, ga, min_score,
+                                           conjugation_system_genes(msf_dir))
     out = {}
     for (genome, gene), reason in verdict.items():
         if not reason:
@@ -468,7 +470,8 @@ def main():
     if (args.translocase_hmmsearch and args.translocase_hmm
             and Path(args.translocase_hmmsearch).is_dir()):   # absent with --skip-hmmsearch
         translocases = translocase_markers(args.translocase_hmmsearch, args.translocase_hmm,
-                                           args.translocase_max_len, args.translocase_min_score)
+                                           args.translocase_max_len,
+                                           args.translocase_min_score, args.macsyfinder)
     trnas = {}
     for t in read_tsv(args.trnas):
         trnas.setdefault(t["genome"], {}).setdefault(t["contig"], []).append(t)

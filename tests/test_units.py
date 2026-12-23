@@ -897,6 +897,25 @@ def test_mollicute_test_uses_genome_size_and_gc():
                                 2.0, 0.35) == set()
 
 
+def test_a_conjscan_system_component_is_not_a_translocase():
+    """VirB4/VirD4/VirB11 are FtsK/HerA-superfamily ATPases, so PF01580 cross-reacts with
+    them at 18-22 bits. An AICE moves DNA with a TraB instead of a T4SS, so counting a
+    protein CONJScan already placed in a system would report the same gene twice."""
+    hits = [hit("G", "virb11", "PF01580", 22.0, 346),    # bc71 CDS_1638: T4SS_typeT
+            hit("G", "traB", "PF01580", 120.0, 480)]
+    verdict, _, _ = tl.candidate_translocases(hits, 900, GA, 20.0,
+                                              system_genes={("G", "virb11")})
+    assert verdict[("G", "virb11")] == "conjugation_system_component"
+    assert verdict[("G", "traB")] == ""                  # no CONJScan role: still a TraB
+
+
+def test_translocases_are_kept_when_no_macsyfinder_output_is_given():
+    """The exclusion is skipped rather than failing when CONJScan has not been run."""
+    hits = [hit("G", "traB", "PF01580", 120.0, 480)]
+    assert tl.candidate_translocases(hits, 900, GA, 20.0)[0][("G", "traB")] == ""
+    assert tl.conjugation_system_genes(None) == frozenset()
+
+
 def test_ga_cutoff_is_read_from_the_hmm_file(tmp_path):
     hmm = tmp_path / "t.hmm"
     hmm.write_text("HMMER3/f\nNAME  FtsK_SpoIIIE\nACC   PF01580.25\nGA    24.00 24.00;\n//\n")

@@ -35,6 +35,7 @@ Inputs:
   --region-genes  regions/region_genes.tsv
   --hmmsearch     folder with one <genome>.domtbl per genome (detect_integrase.sh)
   --integrase     <mode>/integrase/integrase.tsv (for the TraB integrase requirement)
+  --macsyfinder   conjugation/macsyfinder (to drop proteins already in a conjugation system)
   --gc            <mode>/gc/gc.tsv (genome GC, for the Mollicute test)
   --input-contigs <outdir>/input_contigs.tsv (genome size, for the Mollicute test)
 Outputs (in --outdir):
@@ -74,7 +75,24 @@ def ga_cutoff(hmm_path, accession):
     return ga[accession]
 
 
-def candidate_translocases(hits, max_len, ga, min_score):
+def conjugation_system_genes(msf_dir):
+    """{(genome, gene)} that CONJScan placed in a conjugation system (T4SS, dCONJ or MOB).
+
+    VirB4, VirD4 and VirB11 are themselves FtsK/HerA-superfamily ATPases, so PF01580
+    cross-reacts with them at 18-22 bits. An AICE moves DNA with a TraB *instead of* a T4SS,
+    so a protein CONJScan has already given a conjugation role is not a TraB, and counting
+    it as one reports the same gene twice. In data/test 7 of 22 candidates are such proteins
+    (3 VirB4 at 954 aa, 4 VirB11 at 346 aa); genuine AICE translocases are unaffected,
+    scoring 84-170 bits in S. coelicolor with no CONJScan role at all. A score floor cannot
+    make this distinction: SLP1's own region holds a translocase at 21.5 bits.
+    """
+    if not msf_dir or not Path(msf_dir).is_dir():
+        return frozenset()
+    from summarize_conjugation import load_hits
+    return frozenset((h["genome"], h["hit_id"]) for h in load_hits(msf_dir, {}, {}))
+
+
+def candidate_translocases(hits, max_len, ga, min_score, system_genes=frozenset()):
     """Proteins with the translocase domain but not the chromosomal FtsK architecture.
 
     Returns {(genome, gene): verdict}, where "" means kept, plus per-protein length and
@@ -107,6 +125,8 @@ def candidate_translocases(hits, max_len, ga, min_score):
             continue
         if accs & CHROMOSOMAL:
             out[key] = "chromosomal_ftsk_domains"
+        elif key in system_genes:
+            out[key] = "conjugation_system_component"
         elif length[key] > max_len:
             out[key] = f"longer_than_{max_len}aa"
         elif score[key] < min_score:
@@ -132,6 +152,8 @@ def main():
     ap.add_argument("--region-genes", required=True)
     ap.add_argument("--hmmsearch", required=True)
     ap.add_argument("--integrase", required=True)
+    ap.add_argument("--macsyfinder", help="conjugation/macsyfinder; proteins CONJScan placed "
+                                         "in a conjugation system are not TraB translocases")
     ap.add_argument("--trna", help="trna.tsv (trna_proximity.py); its trna_dr_overlap column "
                                    "lets an att pair on a tRNA stand in for an integrase")
     ap.add_argument("--hmm", required=True, help="db/pfam/translocase.hmm (for the GA cutoff)")
@@ -164,6 +186,8 @@ def main():
         att_on_trna = {r["region_id"]: r.get("trna_dr_overlap") == "True"
                        for r in read_tsv(args.trna)}
 
+    system_genes = conjugation_system_genes(args.macsyfinder)
+
     ga = {acc: ga_cutoff(args.hmm, acc) for acc in TRANSLOCASE_ROLES}
     hits = []
     for tbl in sorted(Path(args.hmmsearch).glob("*.domtbl")):
@@ -179,7 +203,8 @@ def main():
             gc_by_genome[g] = r["genome_gc"]
     mollicute = mollicute_genomes(read_tsv(args.input_contigs), gc_by_genome,
                                   args.mollicute_max_mb, args.mollicute_max_gc)
-    verdict, length, score = candidate_translocases(hits, args.max_len, ga, args.min_score)
+    verdict, length, score = candidate_translocases(hits, args.max_len, ga, args.min_score,
+                                                    system_genes)
 
     per_region = defaultdict(list)
     hit_rows = []

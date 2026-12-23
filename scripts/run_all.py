@@ -354,6 +354,7 @@ def region_steps(args, out, base, logs, fasta_list):
     run([py, SCRIPTS / "summarize_translocase.py", "--regions", regions,
          "--region-genes", genes, "--hmmsearch", out / "translocase" / "hmmsearch",
          "--integrase", base / "integrase" / "integrase.tsv", "--gc", base / "gc" / "gc.tsv",
+         "--macsyfinder", out / "conjugation" / "macsyfinder",
          "--input-contigs", out / "input_contigs.tsv", "--hmm", args.translocase_hmm,
          "--trna", base / "trna" / "trna.tsv",
          "-o", base / "translocase", "--max-len", args.translocase_max_len,
