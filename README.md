@@ -389,16 +389,18 @@ Result over 49 species groups (73 scored elements):
 
 | | |
 |---|---|
-| Reciprocal hit (>= 50% both ways) | **52/73 (71%)** |
-| Found at all (>= 10% or >= 1 kb overlap) | 60/73 (82%) |
-| Median \|Δstart\| / \|Δend\| of hits | **309 bp / 316 bp** |
-| Best by element size | 50-100 kb: 19/22 (86%); > 100 kb: 17/23 (74%); < 20 kb: 4/9 |
+| Reciprocal hit (>= 50% both ways) | **51/73 (70%)** |
+| Found at all (>= 10% or >= 1 kb overlap) | 59/73 (81%) |
+| Median \|Δstart\| / \|Δend\| of hits | **310 bp / 306 bp** |
+| Best by element size | 50-100 kb: 20/22 (91%); > 100 kb: 17/23 (74%); < 20 kb: 4/9 |
 | Best boundary signal | both edges from a direct repeat: median jaccard 1.00 |
-| Spot-mode calls | 42/46 (91%) hit; marker-mode calls 13/18 (72%) |
+| Spot-mode calls | 38/42 (90%) hit; marker-mode calls 13/17 (76%) |
 
-Of the 21 non-hits, 8 are the *Mesorhizobium* symbiosis islands and 6 are Mollicute ICEs;
-outside those two genera the tool misses 7 elements. The known
-weaknesses are listed in [Limitations](#limitations) and analysed in `docs/benchmark.md`.
+Of the 22 non-hits, 8 are the *Mesorhizobium* symbiosis islands and 7 are Mollicute ICEs;
+outside those two genera the tool misses 7 elements. Eight of the 22 are delineated well
+(jaccard 0.74-0.98) and dropped only for lack of a mobility marker, so they can still be
+found in `all_regions.tsv`. The known weaknesses are listed in
+[Limitations](#limitations) and analysed in `docs/benchmark.md`.
 
 ```bash
 python scripts/benchmark/make_ground_truth.py

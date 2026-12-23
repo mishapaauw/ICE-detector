@@ -133,7 +133,8 @@ rejects deliberately, because integrase-only clusters are mostly prophages.
 
 ## Full run: 49 species groups
 
-All 49 groups, 8 CPUs, shipped defaults. 48 groups scored, **all 73 elements**;
+All 49 groups, 9 CPUs, shipped defaults, 66 min, no group failed. 48 groups scored,
+**all 73 elements**;
 *P. carotovorum* is the one unscored group, because its only element is the excluded
 record 1088. Every group now runs: the two single-genome groups go through
 `--no-pangenome` (pyrodigal + marker mode), and *M. agalactiae* was run from its focal
@@ -143,48 +144,58 @@ genome alone for the same reason — see the note at the end of this section.
 
 | Measure | Result |
 |---|---|
-| **Reciprocal hits (≥ 50% both ways)** | **52/73 (71%)** |
+| **Reciprocal hits (≥ 50% both ways)** | **51/73 (70%)** |
 | Hit somewhere in `all_regions` (ceiling) | 59/73 (81%) |
 | ... in a spot region | 46/60 (77%) |
-| ... in a marker region | 39/73 (53%) |
-| Partially overlapped (≥ 10% or ≥ 1 kb) | 60/73 (82%) |
-| Not overlapped at all | 13/73 (18%) |
-| Median jaccard (all elements) | 0.83 |
-| **Median \|Δstart\| of hits** | **309 bp** |
-| **Median \|Δend\| of hits** | **316 bp** |
+| ... in a marker region | 42/73 (58%) |
+| Partially overlapped (≥ 10% or ≥ 1 kb) | 59/73 (81%) |
+| Not overlapped at all | 14/73 (19%) |
+| Median jaccard (all elements) | 0.825 |
+| Median jaccard (hits only) | 0.965 |
+| **Median \|Δstart\| of hits** | **310 bp** |
+| **Median \|Δend\| of hits** | **306 bp** |
 
-These are the numbers after the genetic-code check (`pick_translation_table.py`). It **cost
-three hits**, and the reason is worth stating carefully, because it is the clearest case in
-this benchmark of a number getting worse while the tool got more correct.
+Categories assigned: `ICE_noOriT` 30, `ICE` 17, `iOriT` 4, `other` 4, `dICE_noOriT` 3,
+`dICE` 1. Miss diagnoses: `filtered_out` 8, `not_detected` 8, `partial_overlap` 3,
+`merged` 1, `split` 1, `contains_partial_record` 1.
 
-Before it, the two *Mycoplasma* groups were annotated with translation table 11, which
-truncates every gene at an in-frame UGA. *M. hominis* scored **4/4** that way: its TraE
-translocases came out as fragments of 54-123 aa scoring 20-22 bits, just above our floor of
-20, and were accepted as degenerate TraE. Annotated with table 4 the same proteins are
-full-length - 448 to 927 aa - and score **17-19 bits**, below that floor; the 927 aa one is
-also above the 900 aa length cap. So the evidence disappears and three of the four elements
-are filtered out, even though their regions are delineated *better* than before (jaccard
-0.68 → 0.74, 0.84 → 0.87, 0.96 → 0.98, 0.93 → 0.98, all four still hits in `all_regions`).
+#### Against the previous full run
 
-That 4/4 did not rest on real evidence, and the follow-up below shows it was not even the
-right protein family: **Mollicute ICEs carry no FtsK/SpoIIIE translocase at all**. The
-PF01580 hits that scored those elements match 15-32% of the model, always the same
-N-terminal window, at 16-22 bits. So the loss is of three spurious calls, and the elements
-should be recovered through the protein their conjugation machinery actually uses - see
-"The right profile for a Mollicute ICE" below.
+One element changed, in either direction:
 
-Against the previous full run, of the 73 elements scored in both:
-
-| Element | jaccard before → after | what changed |
+| Element | before → after | why |
 |---|---|---|
-| ICEHo35-I | 0.68 hit → 0.74 **filtered out** | full-length TraE at 17-19 bits, below the floor |
-| ICEHo35-II | 0.84 hit → 0.87 **filtered out** | same |
-| ICEHo4235-I | 0.96 hit → 0.98 **filtered out** | same |
-| ICEHo4235-II | 0.93 hit → 0.98 hit | kept by a 123 aa, 22.2 bit fragment hit |
-| ICEA(5632)-I/II/III | 0.00 → 0.00 | see below |
+| ICEHo4235-II | 0.98 hit → **miss** | its only marker was a 123 aa, 22.2 bit PF01580 fragment, admitted by the `traE` rule that has since been removed |
 
-Categories assigned: `ICE_noOriT` 29, `ICE` 17, `iOriT` 4, `other` 6, `dICE_noOriT` 3,
-`dICE` 1, `IME_noOriT` 1.
+Nothing was gained, nothing else was lost, and no boundary moved by more than 0.02 jaccard.
+The ceiling is unchanged at 59/73, so no element became *undetectable*; the delineation
+numbers are flat (\|Δstart\| 309 → 310 bp, \|Δend\| 316 → 306 bp).
+
+That is the full cost of three changes made since: dropping the 900 aa translocase length
+cap, dropping the Mollicute `traE` rule, and refusing a translocase that CONJScan has
+already placed in a T4SS. Two of those remove evidence, so a flat result is the point - the
+calls they removed were not describing real proteins.
+
+Worth recording about the third: removing the length cap admits 18 more PF01580 proteins in
+*S. coelicolor*, the most translocase-rich genome in the set, and **none** of them became a
+candidate (focal candidates unchanged at 5, SLP1 still a hit at jaccard 0.99). Over the 26
+groups where a mid-sweep comparison was made, total candidates moved 392 → 399. The region
+and evidence gates absorb the extra hits; the cap was not doing the work it claimed to.
+
+#### What the Mollicute groups cost
+
+All 7 Mollicute elements are now missed, in two different ways:
+
+- the 4 *M. hominis* elements are **delineated correctly and then dropped** for want of a
+  mobility marker (`filtered_out`; all 4 are hits in `all_regions` at jaccard 0.74, 0.87,
+  0.98, 0.98);
+- the 3 *M. agalactiae* copies of ICEA are `not_detected` - that group has 2 genomes, so it
+  runs marker-mode only, and with no mobility marker there is no seed and no region at all.
+
+This is a deliberate position, not an oversight: see "Counting unplaced CONJScan hits: tried
+and reverted" below, and README "Limitations". Earlier runs scored up to 4/7 here, but on
+PF01580 hits matching 15-32% of the model at 16-22 bits - the wrong protein family entirely,
+since Mollicute ICEs carry no FtsK/SpoIIIE translocase at all.
 
 ### Per species
 
@@ -208,16 +219,16 @@ Categories assigned: `ICE_noOriT` 29, `ICE` 17, `iOriT` 4, `other` 6, `dICE_noOr
 | *Klebsiella pneumoniae* | 1 | 1 | ICEKp1 **hit** 0.87 |
 | *Lactococcus lactis* | 1 | 1 | Tn6098 **hit** 0.98 |
 | *Legionella pneumophila* | 2 | 2 | LpcGI-2 **hit** 0.60; Trb-1 **hit** 1.00 |
-| *M. hominis* | 4 | 1 | ICEHo35-I missed 0.00; ICEHo35-II missed 0.00; ICEHo4235-I missed 0.00; ICEHo4235-II **hit** 0.98 |
+| *M. hominis* | 4 | 0 | ICEHo35-I missed 0.00; ICEHo35-II missed 0.00; ICEHo4235-I missed 0.00; ICEHo4235-II missed 0.00 |
 | *Mannheimia haemolytica* | 1 | 1 | ICEMh1 **hit** 0.55 |
-| *Mesorhizobium ciceri* | 4 | 0 | ICEMcSym(1271)-α partial 0.09; ICEMcSym(1271)-β missed 0.00; ICEMcSym(1271)-γ missed 0.00; ICEMcSym1192 partial 0.08 |
-| *Mesorhizobium loti* | 4 | 0 | ICEMlSym(NZP2037)-α partial 0.18; ICEMlSym(NZP2037)-β missed 0.00; ICEMlSym(NZP2037)-γ missed 0.00; ICEMlSym(R7A) partial 0.15 |
-| *Mycoplasma agalactiae* | 3 | 0 | ICEA(5632)-I missed 0.00; ICEA(5632)-II missed 0.00; ICEA(5632)-III missed 0.00 |
+| *Mesorhizobium ciceri* | 4 | 0 | ICEMcSym(1271)-α partial 0.11; ICEMcSym(1271)-β missed 0.00; ICEMcSym(1271)-γ missed 0.00; ICEMcSym1192 partial 0.08 |
+| *Mesorhizobium loti* | 4 | 0 | ICEMlSym(R7A) partial 0.15; ICEMlSym(NZP2037)-α partial 0.18; ICEMlSym(NZP2037)-β missed 0.00; ICEMlSym(NZP2037)-γ missed 0.00 |
+| *Mycoplasma agalactiae* | 3 | 0 | ICEA(5632)-II missed 0.00; ICEA(5632)-III missed 0.00; ICEA(5632)-I missed 0.00 |
 | *N. mucosa* | 1 | 1 | Tn6745 **hit** 0.99 |
 | *P. syringae* | 1 | 1 | ICE-DQ **hit** 0.52 |
 | *Pasteurella multocida* | 1 | 1 | ICEPmu1 **hit** 0.99 |
 | *Proteus cibarius* | 1 | 0 | ICEPciChn180 partial 0.49 |
-| *Proteus mirabilis* | 3 | 2 | ICEPm1 partial 0.39; ICEPmiChnChSC1905 **hit** 0.61; ICEPmiUSA1 **hit** 0.98 |
+| *Proteus mirabilis* | 3 | 2 | ICEPmiChnChSC1905 **hit** 0.61; ICEPm1 partial 0.39; ICEPmiUSA1 **hit** 0.98 |
 | *Pseudomonas aeruginosa* | 4 | 3 | ICEPae1161 missed 0.00; PAPI-1 **hit** 0.99; Tn6413 **hit** 0.99; Tn6587 **hit** 0.93 |
 | *R.anatipestifer RCAD0133* | 1 | 1 | ICERanRCAD0133-1 **hit** 0.87 |
 | *Rheinheimera sp.* | 1 | 1 | ICERspD18B **hit** 0.82 |
@@ -226,12 +237,12 @@ Categories assigned: `ICE_noOriT` 29, `ICE` 17, `iOriT` 4, `other` 6, `dICE_noOr
 | *Shewanella halifaxensis* | 1 | 1 | ICEShaJpn1 **hit** 0.79 |
 | *Shewanella putrefaciens* | 1 | 1 | ICESpuPO1 **hit** 0.96 |
 | *Staphylococcus aureus* | 1 | 1 | Tn5801 **hit** 1.00 |
-| *Streptococcus agalactiae* | 4 | 4 | ICESa2603 **hit** 0.82; ICESag37 **hit** 1.00; TnGBS1 **hit** 0.99; TnGBS2 (genomic island X) **hit** 1.00 |
+| *Streptococcus agalactiae* | 4 | 4 | TnGBS2 (genomic island X) **hit** 1.00; TnGBS1 **hit** 0.99; ICESa2603 **hit** 0.82; ICESag37 **hit** 1.00 |
 | *Streptococcus equi* | 1 | 1 | ICESe2 **hit** 0.94 |
 | *Streptococcus mutans* | 1 | 1 | TnSmu1 **hit** 0.70 |
 | *Streptococcus pneumoniae* | 1 | 1 | Tn7089 **hit** 0.53 |
 | *Streptococcus salivarius* | 1 | 0 | IME_SsalL25_oriT partial 0.15 |
-| *Streptococcus suis* | 2 | 2 | ICESsu05ZYH33-1 **hit** 1.00; ICESsu90-1330 **hit** 0.59 |
+| *Streptococcus suis* | 2 | 2 | ICESsu90-1330 **hit** 0.59; ICESsu05ZYH33-1 **hit** 1.00 |
 | *Streptomyces coelicolor* | 1 | 1 | SLP1 {AICE} **hit** 0.99 |
 | *Thiomonas sp.* | 1 | 1 | ICE19 **hit** 0.89 |
 | *Vibrio cholerae* | 1 | 1 | ICEVchBan9 **hit** 0.98 |
@@ -290,29 +301,34 @@ under 20 kb usually are not, because a small element tends to sit inside a large
 The edge method is the other strong predictor - when both edges come from a direct-repeat
 pair the delineation is essentially exact.
 
-### Why the 21 non-hits fail
+### Why the 22 non-hits fail
 
 | Diagnosis | n | Meaning |
 |---|---|---|
+| `filtered_out` | 8 | delineated (jaccard 0.74-0.98) but dropped for lack of a mobility marker |
 | `not_detected` | 8 | no region overlaps it |
-| `filtered_out` | 7 | delineated (jaccard 0.53-0.98) but dropped for lack of a mobility marker or of evidence |
 | `partial_overlap` | 3 | only a fragment of the element was called |
 | `merged` | 1 | the element sits inside a region that is far too large |
 | `split` | 1 | two or three regions cover it, none reciprocally >= 50% |
 | `contains_partial_record` | 1 | ICEberg's record is a fragment; not scorable on boundaries |
 
 Where they concentrate matters more than the totals. **8 are the *Mesorhizobium* symbiosis
-islands**, **6 are Mollicute ICEs** (3 *M. hominis* + 3 *M. agalactiae*), and outside those
-two genera the tool misses only ICEPae1161, HHGI1, ICEPm1, ICEPciChn180, IME_SsalL25_oriT,
-pSE211 and the unscorable Tn6194.
+islands** and **7 are Mollicute ICEs**; outside those two genera the tool misses only
+ICEPae1161, HHGI1, ICEPm1, ICEPciChn180, IME_SsalL25_oriT, pSE211 and the unscorable Tn6194.
+So 15 of 22 non-hits are two taxon-specific problems, not a general weakness.
 
-The two causes are now sharply separated. *Mesorhizobium* fails on **delineation** - the
-pieces are detected but never joined. The Mollicutes fail on **the wrong marker** - every
-element is delineated correctly (all 7 are hits in `all_regions`, 6 of them above jaccard
-0.74) and then filtered out for want of evidence, because the tool looks for an FtsK/SpoIIIE
-translocase that these elements do not have. Their coupling protein is found at 84-146 bits
-by a profile the tool does not search. Adding it is the single change that would recover the
-most elements in this benchmark.
+The two causes are sharply separated:
+
+- ***Mesorhizobium* fails on delineation.** The pieces are detected but never joined: 3
+  `partial_overlap`, 3 `filtered_out`, 2 `not_detected` across the symbiosis islands.
+- **The Mollicutes fail on the marker.** Four are delineated to jaccard 0.74-0.98 and then
+  dropped; three have no region at all. Their coupling protein and VirB4 ATPase *are* found,
+  at 124-216 bits by CONJScan and 84-146 bits by PF02534, but never as a callable system -
+  see the two sections below.
+
+`filtered_out` is now the largest single category, which is the useful reading of this run:
+recall is limited by the mobility profiles, not by the delineation. `all_regions.tsv` is
+where those 8 elements can still be found.
 
 ### How the `--min-evidence` waiver was chosen
 
