@@ -1,5 +1,6 @@
 # Expected markers/final/ice_candidates.tsv for data/test (7 genomes: barcode01, 05, 40, 71, 74, 84, 86) with default settings (--mode both).
 # Regenerated 2026-12-21 from a fresh full run of scripts/run_all.py on data/test (default settings, --mode both). The candidates are unchanged from the 2026-11-26 snapshot: same 14 regions, same coordinates, categories, evidence counts and edge methods. Only the MRK_N numbering shifted, because marker mode now also seeds on an FtsK/SpoIIIE translocase, which adds two non-candidate regions upstream (all_regions.tsv: 14 -> 18). ppanggolin 2.3.2, macsyfinder 2.1.6, CONJScan 2.1.0, hmmer 3.4, oriT figshare v1, Pfam 39.0, pyaragorn 0.3.0.
+# Re-verified 2026-12-23 against a full run after dropping the 900 aa translocase cap, the Mollicute traE rule and the CONJScan-orphan marker: all values unchanged. The cap removal alone had added a spurious dTraB to the three T4SS+MOB+oriT ICEs; it is VirB4, a mandatory component of the T4SS already called there, now excluded as a conjugation system component.
 region_id	category	mobility_genes	evidence_count	start	end	boundary_left	boundary_right
 bc01_contig_1_polish_MRK_4	IME_noOriT	MOB	5	3666485	3700658	dr	dr
 bc05_contig_1_polish_MRK_1	IME_noOriT	MOB	5	1220495	1246477	dr	dr
