@@ -24,7 +24,7 @@ every genome. A protein counts as a candidate translocase only when it
   1. hits PF01580 (FtsK_SpoIIIE),
   2. hits neither PF09397 (FtsK_gamma) nor PF17854 (FtsK_alpha), the domains that flank the
      chromosomal protein's translocase domain,
-  3. was not placed in a conjugation system by CONJScan (--macsyfinder), and
+  3. was not placed in a T4SS or dCONJ system by CONJScan (--macsyfinder), and
   4. lies inside a region.
 
 Test 3 matters because VirB4, VirD4 and VirB11 are themselves FtsK/HerA-superfamily ATPases,
@@ -46,7 +46,7 @@ Inputs:
   --region-genes  regions/region_genes.tsv
   --hmmsearch     folder with one <genome>.domtbl per genome (detect_integrase.sh)
   --integrase     <mode>/integrase/integrase.tsv (for the TraB integrase requirement)
-  --macsyfinder   conjugation/macsyfinder (to drop proteins already in a conjugation system)
+  --macsyfinder   conjugation/macsyfinder (to drop proteins already in a T4SS)
 Outputs (in --outdir):
   translocase_hits.tsv  one row per candidate translocase protein
   translocase.tsv       one row per region: translocase, translocase_rule (traB),
@@ -84,12 +84,16 @@ def ga_cutoff(hmm_path, accession):
     return ga[accession]
 
 
+CONJUGATION_APPARATUS = ("T4SS", "dCONJ")
+
+
 def conjugation_system_genes(msf_dir):
-    """{(genome, gene)} that CONJScan placed in a conjugation system (T4SS, dCONJ or MOB)."""
+    """{(genome, gene)} that CONJScan placed in a T4SS or dCONJ system."""
     if not msf_dir or not Path(msf_dir).is_dir():
         return frozenset()
     from summarize_conjugation import load_hits
-    return frozenset((h["genome"], h["hit_id"]) for h in load_hits(msf_dir, {}, {}))
+    return frozenset((h["genome"], h["hit_id"]) for h in load_hits(msf_dir, {}, {})
+                     if h["model"].startswith(CONJUGATION_APPARATUS))
 
 
 def candidate_translocases(hits, ga, min_score, system_genes=frozenset()):
@@ -140,7 +144,7 @@ def main():
     ap.add_argument("--hmmsearch", required=True)
     ap.add_argument("--integrase", required=True)
     ap.add_argument("--macsyfinder", help="conjugation/macsyfinder; proteins CONJScan placed "
-                                         "in a conjugation system are not TraB translocases")
+                                         "in a T4SS or dCONJ system are not TraB translocases")
     ap.add_argument("--trna", help="trna.tsv (trna_proximity.py); its trna_dr_overlap column "
                                    "lets an att pair on a tRNA stand in for an integrase")
     ap.add_argument("--hmm", required=True, help="db/pfam/translocase.hmm (for the GA cutoff)")

@@ -903,6 +903,28 @@ def test_a_conjscan_system_component_is_not_a_translocase():
     assert verdict[("G", "traB")] == ""                  # no CONJScan role: still a TraB
 
 
+def test_only_t4ss_membership_excludes_a_translocase_not_a_mob_hit(tmp_path):
+    """A relaxase model says nothing about a translocase being redundant, and gives the
+    region no mobility marker of its own. IME Tn7089 is a 439 aa TcpA at 52.7 bits,
+    an accessory hit in a MOB model and a genuine Tn916-family translocase."""
+    d = tmp_path / "msf" / "G" / "c1"
+    d.mkdir(parents=True)
+    hdr = ("replicon\thit_id\tgene_name\thit_pos\tmodel_fqn\tsys_id\tsys_loci\tlocus_num\t"
+           "sys_wholeness\tsys_score\tsys_occ\thit_gene_ref\thit_status\thit_seq_len\t"
+           "hit_i_eval\thit_score\thit_profile_cov\thit_seq_cov\thit_begin_mat")
+    def row(gene, fqn, sid, status):
+        return (f"c1\t{gene}\tT4SS_tcpA\t1\t{fqn}\t{sid}\t1\t1\t0.8\t5.3\t1\t"
+                f"T4SS_tcpA\t{status}\t439\t1e-47\t52.7\t0.9\t0.9\t1")
+    (d / "best_solution.tsv").write_text("\n".join([
+        hdr,
+        row("tcpA", "CONJScan/Plasmids/MOB", "c1_MOB_2", "accessory"),
+        row("virb4", "CONJScan/Chromosome/T4SS_typeG", "c1_T4SS_typeG_1", "mandatory"),
+    ]) + "\n")
+    genes = tl.conjugation_system_genes(tmp_path / "msf")
+    assert ("G", "virb4") in genes          # part of the apparatus: not a TraB
+    assert ("G", "tcpA") not in genes       # MOB model only: still a TraB
+
+
 def test_translocases_are_kept_when_no_macsyfinder_output_is_given():
     """The exclusion is skipped rather than failing when CONJScan has not been run."""
     hits = [hit("G", "traB", "PF01580", 120.0, 480)]
