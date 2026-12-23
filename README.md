@@ -477,25 +477,21 @@ probable prophages.
   Neighbouring RGPs are merged by gene distance only, so two separate elements
   that sit within `--merge-gap` genes of each other, with no tRNA between them,
   also end up in one region (check `rgp_ids`).
-- **Mollicute ICEs are looked for with the wrong marker.** All 7 in the benchmark are
-  delineated correctly and then filtered out for want of evidence. They carry no
-  FtsK/SpoIIIE translocase: the minimal Mycoplasma ICE backbone is CDS1, CDS5 (a TraG/VirD4
-  coupling protein), CDS17 (a TraE/VirB4 ATPase) and CDS22 (a DDE transposase). The PF01580
-  hits the tool does find in them match only 15-32% of the model at 16-22 bits and are
-  spurious, while PF02534 (`T4SS-DNA_transf`, the coupling protein) hits one 468 aa protein
-  inside 6 of the 7 elements at 84-146 bits - a profile the tool does not yet search.
-  MacSyFinder does not supply it because CONJScan calls whole systems and a minimal,
-  divergent Mollicute T4SS never reaches its quorum.
-- **The genetic code is chosen from coding density** (see [Genetic code](#genetic-code)). Mollicutes use
-  Mollicutes use translation table 4 (UGA = Trp), and pyrodigal and PPanGGOLiN default to 11, so
-  every UGA truncates a gene. On *M. agalactiae* that gives 1,728 genes of median 101 aa at
-  68.7% coding density, against 831 of median 301 aa at 88.9% with table 4 — the proteome is
-  split roughly in half. This is why its three ICEA elements are missed: their TraE
-  translocases are found, one per element, but each is a 52 aa fragment, so the marker core
-  is a single gene and falls under `--min-orfs`. Coding density picks the right table without
-  any taxonomy, so annotating with both and keeping the denser result would fix it.
+- **Elements with a minimal or degenerate conjugation system are not reported.** All 7
+  Mollicute ICEs in the benchmark are delineated well (jaccard 0.74-0.98) and then dropped
+  for want of a mobility marker. CONJScan finds their coupling protein and VirB4 ATPase
+  convincingly (124-216 bits) but calls no *system*, since a minimal, divergent T4SS never
+  reaches its models' quorum, and they carry no relaxase, oriT or FtsK/SpoIIIE translocase
+  to fall back on. Counting those unplaced component hits as a marker was tried and
+  reverted: see `docs/benchmark.md`. Such elements are still in `all_regions.tsv`, with
+  their boundaries intact.
+- **The genetic code is inferred, not given** (see [Genetic code](#genetic-code)). A genome
+  whose true table is neither 11 nor 4 is annotated with 11, and every in-frame stop then
+  truncates a gene, which can leave a mobility marker as an unrecognisable fragment. Check
+  `annotation/translation_table.tsv`; a coding density below ~80% on both tables is the
+  warning sign.
 - **AICEs: SLP1 is recovered, pSE211 is not.** Actinomycete ICEs transfer
-  Actinomycete ICEs transfer double-stranded DNA with an FtsK/SpoIIIE translocase (TraB)
+  double-stranded DNA with an FtsK/SpoIIIE translocase (TraB)
   instead of a T4SS + relaxase. SLP1 is now a hit at jaccard 0.99, which took three things
   together: marker mode seeding on a translocase, the TraB rule accepting an att pair on a
   tRNA in place of a recombinase, and `--min-evidence` waived for a lone translocase.
@@ -503,10 +499,9 @@ probable prophages.
   gathering threshold (24) and our floor (20), and lowering that floor would admit ~51
   further in-region proteins across 11 species in hosts with no TraB at all.
 - **The mobility filter loses well-delineated elements.** Seven benchmark elements were
-  delineated at jaccard 0.53-0.97 and kept out of `ice_candidates.tsv`; three of them
-  (ICE-DQ, ICEHo35-II, ICEHo4235-II) are recovered by the `--min-evidence` waiver above,
-  and the remaining four carry no recognised T4SS, relaxase, oriT or translocase at all
-  (`category = none`). With boundary errors largely fixed, this is the second-largest
+  delineated at jaccard 0.53-0.97 and kept out of `ice_candidates.tsv` because they carry
+  no recognised T4SS, relaxase, oriT or translocase. With boundary errors largely fixed,
+  this is the second-largest
   cause of lost hits after outright non-detection. Recall is limited by the profiles, not
   by the delineation; `all_regions.tsv` is where such elements can still be found.
 - **Elements under ~20 kb are usually swallowed** by the larger region they sit in

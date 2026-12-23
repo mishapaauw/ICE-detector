@@ -456,13 +456,36 @@ That is 6 of the 7 Mollicute elements, at 5-8x the score of the spurious translo
 from a profile the tool does not currently search. PF03135 (`CagE_TrbE_VirB`, VirB4) finds
 nothing at its threshold, so CDS17 is too divergent for Pfam's VirB4 model.
 
-Why MacSyFinder does not already supply this is the open question: VirD4/T4CP is a CONJScan
+Why MacSyFinder does not already supply this is the point: VirD4/T4CP is a CONJScan
 component, but CONJScan calls a *system*, and a minimal Mollicute ICE does not reach the
-quorum its models require, so nothing is reported. A standalone PF02534 search would be a
-mobility marker in its own right - the coupling protein is the one component every
-conjugative element needs - and is the obvious next thing to measure, including how often it
-fires outside known elements. In *M. agalactiae* it hits once outside the three ICEs, at
-44.8 bits.
+quorum its models require, so nothing is reported. In *M. agalactiae* PF02534 hits once
+outside the three ICEs, at 44.8 bits.
+
+### Counting unplaced CONJScan hits: tried and reverted
+
+CONJScan writes every per-protein hit to `hmmer_results/*.res_hmm_extract`, so the
+components it finds but cannot place in a system are already available at no extra cost.
+Treating a coupling protein or VirB4 ATPase found there as a weak mobility marker - accepted
+only alongside a recombinase, DDE transposase or direct-repeat pair - was implemented and
+measured on the two Mollicute groups, then removed. What the measurement showed:
+
+- **As evidence on an existing region it worked**: *M. hominis* went 0/4 to 2/4, both hits on
+  PPanGGOLiN spot regions with boundaries untouched (jaccard 0.74 and 0.98).
+- **As a marker-mode seed it did not.** All three *M. agalactiae* ICEA cores were seeded in
+  the right place, but none was delineated: two were extended to a 24 bp and a 15 bp repeat
+  found within the `--max-extend` window of 250 kb, giving regions of 138 kb and 204 kb
+  against a 27 kb truth, and the third found no repeat, stayed at its 8 kb core and fell
+  under `--min-orfs`. Across both groups the seed produced six candidate regions of 109-244
+  kb (14-30% of a chromosome) and no hits at all.
+- Over-extension also defeats the deduplication in `combine_modes.py`, which keeps a marker
+  candidate when less than `--min-overlap` of *it* lies in a spot candidate. Two *M. hominis*
+  elements were reported twice, once at 30-41 kb and once as a 145-244 kb region.
+
+The feature was removed rather than halved because the evidence half had only been measured
+on 2 of 49 groups, while 896 unplaced hits exist across the 263 benchmark genomes, 780 of
+them in genomes where a system *was* called elsewhere. The cost is the 7 Mollicute elements,
+now a documented limitation. The real obstacle is delineation, not detection: see the
+direct-repeat window above.
 
 ### A bug the genetic-code work found (fixed)
 
