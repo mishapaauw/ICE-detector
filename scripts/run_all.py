@@ -123,10 +123,6 @@ def main():
     ap.add_argument("--translocase-hmm",
                     default=str(SCRIPTS.parent / "db" / "pfam" / "translocase.hmm"),
                     help="FtsK-family profiles for TraB/TraE detection")
-    ap.add_argument("--translocase-max-len", type=int, default=900,
-                    help="max protein length of a mobility translocase (default: 900; "
-                         "AICE TraB is 700-850 aa, chromosomal FtsK is longer, and the "
-                         "FtsK-specific domains are the stronger filter)")
     ap.add_argument("--translocase-min-score", type=float, default=20.0,
                     help="min PF01580 score for a translocase in an ordinary host "
                          "(default: 20; Pfam's gathering threshold is 24)")
@@ -201,7 +197,6 @@ def main():
                "--trnas", out / "trna" / "trnas.tsv", "-o", base / "regions",
                "--translocase-hmmsearch", out / "translocase" / "hmmsearch",
                "--translocase-hmm", args.translocase_hmm,
-               "--translocase-max-len", args.translocase_max_len,
                "--translocase-min-score", args.translocase_min_score,
                "--seed-gap", args.seed_gap, "--min-markers", args.min_markers,
                "--max-extend", args.max_extend, "--trim-gap", args.trim_gap,
@@ -353,12 +348,11 @@ def region_steps(args, out, base, logs, fasta_list):
          "-o", base / "trna", "--dist", args.trna_dist], logs / "trna_proximity.log")
     run([py, SCRIPTS / "summarize_translocase.py", "--regions", regions,
          "--region-genes", genes, "--hmmsearch", out / "translocase" / "hmmsearch",
-         "--integrase", base / "integrase" / "integrase.tsv", "--gc", base / "gc" / "gc.tsv",
+         "--integrase", base / "integrase" / "integrase.tsv",
          "--macsyfinder", out / "conjugation" / "macsyfinder",
-         "--input-contigs", out / "input_contigs.tsv", "--hmm", args.translocase_hmm,
+         "--hmm", args.translocase_hmm,
          "--trna", base / "trna" / "trna.tsv",
-         "-o", base / "translocase", "--max-len", args.translocase_max_len,
-         "--min-score", args.translocase_min_score],
+         "-o", base / "translocase", "--min-score", args.translocase_min_score],
         logs / "summarize_translocase.log")
     run([py, SCRIPTS / "build_table.py", "--results", base,
          "--ppanggolin", out / "ppanggolin", "--gc-z", args.gc_z,

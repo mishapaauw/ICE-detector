@@ -136,7 +136,7 @@ def keep_cluster(cluster, min_markers):
     return len(other) >= min_markers and bool(other & MOBILITY_TYPES)
 
 
-def translocase_markers(hmmsearch_dir, hmm, max_len, min_score, msf_dir=None):
+def translocase_markers(hmmsearch_dir, hmm, min_score, msf_dir=None):
     """genome -> {gene} of FtsK-family translocases kept by the translocase filters.
 
     Same rule as summarize_translocase.py, which is imported rather than reimplemented so
@@ -151,7 +151,7 @@ def translocase_markers(hmmsearch_dir, hmm, max_len, min_score, msf_dir=None):
         for h in read_domtbl(tbl):
             if h["accession"] in TRANSLOCASE_ROLES:
                 hits.append({"genome": tbl.stem, **h})
-    verdict, _, _ = candidate_translocases(hits, max_len, ga, min_score,
+    verdict, _, _ = candidate_translocases(hits, ga, min_score,
                                            conjugation_system_genes(msf_dir))
     out = {}
     for (genome, gene), reason in verdict.items():
@@ -421,8 +421,6 @@ def main():
                     help="folder with <genome>.domtbl (detect_translocase.sh); without it "
                          "no translocase markers are used")
     ap.add_argument("--translocase-hmm", help="db/pfam/translocase.hmm (for the GA cutoffs)")
-    ap.add_argument("--translocase-max-len", type=int, default=900,
-                    help="maximum translocase protein length in aa (default: 900)")
     ap.add_argument("--translocase-min-score", type=float, default=20.0,
                     help="minimum PF01580 score (default: 20)")
     ap.add_argument("--orit-hmm", required=True)
@@ -470,8 +468,8 @@ def main():
     if (args.translocase_hmmsearch and args.translocase_hmm
             and Path(args.translocase_hmmsearch).is_dir()):   # absent with --skip-hmmsearch
         translocases = translocase_markers(args.translocase_hmmsearch, args.translocase_hmm,
-                                           args.translocase_max_len,
-                                           args.translocase_min_score, args.macsyfinder)
+                                           args.translocase_min_score,
+                                           args.macsyfinder)
     trnas = {}
     for t in read_tsv(args.trnas):
         trnas.setdefault(t["genome"], {}).setdefault(t["contig"], []).append(t)

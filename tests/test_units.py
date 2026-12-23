@@ -858,61 +858,55 @@ def test_chromosomal_ftsk_is_excluded_by_its_own_domains():
     hits = [hit("G", "ftsK", "PF01580", 300.0, 850),
             hit("G", "ftsK", "PF09397", 60.0, 850),      # gamma domain: chromosomal
             hit("G", "traB", "PF01580", 120.0, 480)]
-    verdict, length, score = tl.candidate_translocases(hits, 900, GA, 20.0)
+    verdict, length, score = tl.candidate_translocases(hits, GA, 20.0)
     assert verdict[("G", "ftsK")] == "chromosomal_ftsk_domains"
     assert verdict[("G", "traB")] == ""                  # kept
     assert score[("G", "traB")] == 120.0 and length[("G", "traB")] == 480
 
 
-def test_long_proteins_are_excluded_even_without_those_domains():
-    hits = [hit("G", "spoIIIE_like", "PF01580", 200.0, 1100)]
-    verdict, _, _ = tl.candidate_translocases(hits, 900, GA, 20.0)
-    assert verdict[("G", "spoIIIE_like")] == "longer_than_900aa"
+def test_long_proteins_are_kept_when_they_lack_the_chromosomal_domains():
+    """The 900 aa cap was removed: it was an arbitrary figure that excluded real proteins
+    (the Mollicute ICE VirB4 ATPases are 927-928 aa), and the alpha/gamma domain test is the
+    architectural evidence that actually identifies chromosomal FtsK."""
+    hits = [hit("G", "long_but_not_ftsk", "PF01580", 200.0, 1100)]
+    verdict, _, _ = tl.candidate_translocases(hits, GA, 20.0)
+    assert verdict[("G", "long_but_not_ftsk")] == ""
 
 
 def test_weak_domain_hits_of_the_chromosomal_profiles_do_not_exclude():
     """A sub-GA gamma hit is noise, not evidence that the protein is chromosomal FtsK."""
     hits = [hit("G", "traB", "PF01580", 120.0, 480),
             hit("G", "traB", "PF09397", 5.0, 480)]       # far below GA 30.6
-    verdict, _, _ = tl.candidate_translocases(hits, 900, GA, 20.0)
+    verdict, _, _ = tl.candidate_translocases(hits, GA, 20.0)
     assert verdict[("G", "traB")] == ""
 
 
-def test_score_floor_separates_mycoplasma_trae_from_noise():
-    """20 bits sits below Pfam's GA of 24, so TraE passes; 17-bit matches do not -- telling
-    a real weak TraB from another P-loop ATPase would need host taxonomy, which we lack."""
-    hits = [hit("M", "traE", "PF01580", 22.1, 240),      # in-element hit, below GA 24
+def test_score_floor_sits_below_pfams_ga_but_above_the_noise_band():
+    """20 bits lets a sub-GA AICE TraB through; 17-bit matches do not -- in that band
+    PF01580 starts matching other P-loop ATPases and nothing else separates them."""
+    hits = [hit("M", "traB", "PF01580", 22.1, 240),      # sub-GA (24) but kept
             hit("M", "weak", "PF01580", 17.4, 726)]      # pSE211-like, deliberately out
-    verdict, _, _ = tl.candidate_translocases(hits, 900, GA, 20.0)
-    assert verdict[("M", "traE")] == ""
+    verdict, _, _ = tl.candidate_translocases(hits, GA, 20.0)
+    assert verdict[("M", "traB")] == ""
     assert verdict[("M", "weak")] == "score_below_20.0"
-
-
-def test_mollicute_test_uses_genome_size_and_gc():
-    contigs = [{"genome": "myco", "length": "700000"}, {"genome": "strep", "length": "2100000"}]
-    gc = {"myco": "0.27", "strep": "0.39"}
-    assert tl.mollicute_genomes(contigs, gc, 2.0, 0.35) == {"myco"}
-    # an AT-rich but large genome is not a Mollicute
-    assert tl.mollicute_genomes([{"genome": "big", "length": "5000000"}], {"big": "0.30"},
-                                2.0, 0.35) == set()
 
 
 def test_a_conjscan_system_component_is_not_a_translocase():
     """VirB4/VirD4/VirB11 are FtsK/HerA-superfamily ATPases, so PF01580 cross-reacts with
     them at 18-22 bits. An AICE moves DNA with a TraB instead of a T4SS, so counting a
     protein CONJScan already placed in a system would report the same gene twice."""
-    hits = [hit("G", "virb11", "PF01580", 22.0, 346),    # bc71 CDS_1638: T4SS_typeT
+    hits = [hit("G", "virb4", "PF01580", 22.4, 954),     # bc71 CDS_2027: T4SS_typeG mandatory
             hit("G", "traB", "PF01580", 120.0, 480)]
-    verdict, _, _ = tl.candidate_translocases(hits, 900, GA, 20.0,
-                                              system_genes={("G", "virb11")})
-    assert verdict[("G", "virb11")] == "conjugation_system_component"
+    verdict, _, _ = tl.candidate_translocases(hits, GA, 20.0,
+                                              system_genes={("G", "virb4")})
+    assert verdict[("G", "virb4")] == "conjugation_system_component"
     assert verdict[("G", "traB")] == ""                  # no CONJScan role: still a TraB
 
 
 def test_translocases_are_kept_when_no_macsyfinder_output_is_given():
     """The exclusion is skipped rather than failing when CONJScan has not been run."""
     hits = [hit("G", "traB", "PF01580", 120.0, 480)]
-    assert tl.candidate_translocases(hits, 900, GA, 20.0)[0][("G", "traB")] == ""
+    assert tl.candidate_translocases(hits, GA, 20.0)[0][("G", "traB")] == ""
     assert tl.conjugation_system_genes(None) == frozenset()
 
 
@@ -1388,13 +1382,13 @@ def test_translocase_markers_applies_the_same_filters_as_the_evidence_step(tmp_p
         f[15], f[16] = "1", "200"
         return " ".join(f)
     (d / "g1.domtbl").write_text("\n".join([
-        line("traE", "PF01580", 21.0),                      # kept: above the 20 floor
+        line("traB", "PF01580", 21.0),                      # kept: above the 20 floor
         line("ftsK", "PF01580", 300.0, seq_len=800),
         line("ftsK", "PF17854", 60.0, seq_len=800),         # chromosomal architecture
         line("weak", "PF01580", 17.4),                       # below the floor
     ]) + "\n")
-    got = fmr.translocase_markers(d, hmm, max_len=900, min_score=20.0)
-    assert got == {"g1": {"traE"}}
+    got = fmr.translocase_markers(d, hmm, min_score=20.0)
+    assert got == {"g1": {"traB"}}
 
 
 def test_an_att_pair_on_a_trna_stands_in_for_the_integrase_in_the_trab_rule(tmp_path):
@@ -1413,8 +1407,6 @@ def test_an_att_pair_on_a_trna_stands_in_for_the_integrase_in_the_trab_rule(tmp_
                                        "family": "f", "partition": "cloud"}])
     integ = tsv("integrase.tsv", [{"region_id": "R1", "integrase": False,
                                    "integrase_types": "", "n_integrases": 0}])
-    gc = tsv("gc.tsv", [{"region_id": "R1", "region_gc": 0.72, "genome_gc": 0.72}])
-    contigs = tsv("input_contigs.tsv", [{"genome": "g", "contig": "c", "length": 8_000_000}])
     hs = tmp_path / "hmmsearch"
     hs.mkdir()
     f = ["-"] * 23
@@ -1429,8 +1421,7 @@ def test_an_att_pair_on_a_trna_stands_in_for_the_integrase_in_the_trab_rule(tmp_
         argv = sys.argv
         sys.argv = ["summarize_translocase.py", "--regions", str(regions),
                     "--region-genes", str(rgenes), "--hmmsearch", str(hs),
-                    "--integrase", str(integ), "--gc", str(gc),
-                    "--input-contigs", str(contigs), "--hmm", str(hmm),
+                    "--integrase", str(integ), "--hmm", str(hmm),
                     "--trna", str(trna), "-o", str(out)]
         try:
             summarize_translocase.main()
@@ -1441,7 +1432,7 @@ def test_an_att_pair_on_a_trna_stands_in_for_the_integrase_in_the_trab_rule(tmp_
     with_att = run([{"region_id": "R1", "trna_adjacent": True, "trna_dr_overlap": True}])
     assert bool(with_att["translocase"]) and with_att["translocase_rule"] == "traB"
     without = run([{"region_id": "R1", "trna_adjacent": True, "trna_dr_overlap": False}])
-    assert not bool(without["translocase"])        # no integrase, no att, not a Mollicute
+    assert not bool(without["translocase"])        # no integrase and no att pair
 
 
 # --- the integrase sequence-GA filter --------------------------------------------------

@@ -1,34 +1,45 @@
 #!/usr/bin/env python
-"""Map FtsK/SpoIIIE-family DNA translocases (TraB/TraE) onto regions.
+"""Map FtsK/SpoIIIE-family DNA translocases (TraB) onto regions.
 
-Some integrative elements do not conjugate with a T4SS + MOB relaxase at all: they move
-double-stranded DNA with a single FtsK/SpoIIIE-family ATPase.
+Actinomycete ICEs (AICEs, e.g. SLP1, pSE211) do not conjugate with a T4SS + MOB relaxase at
+all: they move double-stranded DNA with a single FtsK/SpoIIIE-family ATPase, TraB, and carry
+a Tyr/Ser integrase.
 
-  TraB  actinomycete ICEs (AICEs, e.g. SLP1, pSE211): translocase + a Tyr/Ser integrase
-  TraE  Mycoplasma / Mollicute ICEs (e.g. ICEHo35, ICEA): translocase, and often no
-        recognisable integrase at all (their recombinase is a DDE-family protein, which
-        this pipeline does not count because IS elements carry DDE transposases
-        everywhere). The integrase requirement is therefore waived for Mollicute-like
-        hosts only, recognised by genome size and GC (--mollicute-max-mb,
-        --mollicute-max-gc); elsewhere an integrase in the same region is required.
+This step searches with its own, lower floor than Pfam's gathering threshold (--min-score,
+20 bits against PF01580, GA = 24; detect_translocase.sh runs at -E 1e-3), because an AICE
+TraB can sit just under GA. A hit that is sub-GA, or whose protein is shorter than
+--min-intact-len, is reported as **degenerate** (`translocase_degenerate`, mobility token
+`dTraB`): the domain is there but the protein is too short or too diverged to be an intact
+motor, which is common in decayed elements.
 
-These TraE proteins score just BELOW Pfam's gathering threshold (20-22 bits against
-PF01580, GA = 24), so this step uses its own search (detect_translocase.sh, -E 1e-3) and
-its own score floor (--min-score, 20 bits). A hit that is
-sub-GA, or whose protein is shorter than --min-intact-len, is reported as **degenerate**
-(`translocase_degenerate`, mobility token `dTraB` / `dTraE`): the domain is there but the
-protein is too short or too diverged to be an intact motor, which is common in decayed
-elements. In the benchmark all four M. hominis translocases are degenerate by this test
-(65-241 aa, 20.5-22.2 bits), one inside each validated ICE.
+Mollicute ICEs were once handled here too, under a `traE` rule. They are not translocase
+elements: their minimal backbone is a TraG/VirD4 coupling protein and a VirB4 ATPase (CDS5
+and CDS17), with a DDE transposase for integration, and the PF01580 hits they produce match
+only 15-32% of the model at 16-22 bits - a Walker-A-sized sliver shared by many P-loop
+ATPases. The tool does not detect them at all; see README "Limitations".
 
-Chromosomal FtsK carries the same Pfam domain (PF01580) and is essential, so it is present
-in every genome. A protein counts as a candidate translocase only when it
+Chromosomal FtsK carries the same Pfam domain (PF01580) and is essential, so it is present in
+every genome. A protein counts as a candidate translocase only when it
 
   1. hits PF01580 (FtsK_SpoIIIE),
   2. hits neither PF09397 (FtsK_gamma) nor PF17854 (FtsK_alpha), the domains that flank the
      chromosomal protein's translocase domain,
-  3. is at most --max-len aa long (chromosomal FtsK is much longer), and
+  3. was not placed in a conjugation system by CONJScan (--macsyfinder), and
   4. lies inside a region.
+
+Test 3 matters because VirB4, VirD4 and VirB11 are themselves FtsK/HerA-superfamily ATPases,
+so PF01580 cross-reacts with them at 18-22 bits. An AICE moves DNA with a TraB *instead of*
+a T4SS, so a protein CONJScan has already given a conjugation role is not a TraB, and
+counting it as one reports the same gene twice. In data/test 7 of 22 candidates are such
+proteins (3 VirB4 at 954 aa, 4 VirB11 at 346 aa); genuine AICE translocases are unaffected,
+scoring 84-170 bits in S. coelicolor with no CONJScan role at all. A score floor cannot make
+this distinction: SLP1's own region holds a translocase at 21.5 bits.
+
+There is no length cap. One was used here (900 aa, "chromosomal FtsK is longer"), but the
+figure was arbitrary and it excluded real proteins: the VirB4 ATPases of the Mollicute ICEs
+are 927-928 aa, and chromosomal FtsK ranges well below as well as above any such line. The
+alpha/gamma domain test is the architectural evidence that actually distinguishes
+chromosomal FtsK, and it is kept.
 
 Inputs:
   --regions       regions/regions.tsv
@@ -36,11 +47,9 @@ Inputs:
   --hmmsearch     folder with one <genome>.domtbl per genome (detect_integrase.sh)
   --integrase     <mode>/integrase/integrase.tsv (for the TraB integrase requirement)
   --macsyfinder   conjugation/macsyfinder (to drop proteins already in a conjugation system)
-  --gc            <mode>/gc/gc.tsv (genome GC, for the Mollicute test)
-  --input-contigs <outdir>/input_contigs.tsv (genome size, for the Mollicute test)
 Outputs (in --outdir):
   translocase_hits.tsv  one row per candidate translocase protein
-  translocase.tsv       one row per region: translocase, translocase_rule (traB/traE),
+  translocase.tsv       one row per region: translocase, translocase_rule (traB),
                         n_translocase, translocase_genes
 """
 import argparse
@@ -76,39 +85,28 @@ def ga_cutoff(hmm_path, accession):
 
 
 def conjugation_system_genes(msf_dir):
-    """{(genome, gene)} that CONJScan placed in a conjugation system (T4SS, dCONJ or MOB).
-
-    VirB4, VirD4 and VirB11 are themselves FtsK/HerA-superfamily ATPases, so PF01580
-    cross-reacts with them at 18-22 bits. An AICE moves DNA with a TraB *instead of* a T4SS,
-    so a protein CONJScan has already given a conjugation role is not a TraB, and counting
-    it as one reports the same gene twice. In data/test 7 of 22 candidates are such proteins
-    (3 VirB4 at 954 aa, 4 VirB11 at 346 aa); genuine AICE translocases are unaffected,
-    scoring 84-170 bits in S. coelicolor with no CONJScan role at all. A score floor cannot
-    make this distinction: SLP1's own region holds a translocase at 21.5 bits.
-    """
+    """{(genome, gene)} that CONJScan placed in a conjugation system (T4SS, dCONJ or MOB)."""
     if not msf_dir or not Path(msf_dir).is_dir():
         return frozenset()
     from summarize_conjugation import load_hits
     return frozenset((h["genome"], h["hit_id"]) for h in load_hits(msf_dir, {}, {}))
 
 
-def candidate_translocases(hits, max_len, ga, min_score, system_genes=frozenset()):
+def candidate_translocases(hits, ga, min_score, system_genes=frozenset()):
     """Proteins with the translocase domain but not the chromosomal FtsK architecture.
 
     Returns {(genome, gene): verdict}, where "" means kept, plus per-protein length and
-    best PF01580 score. A protein is excluded when it carries the chromosomal FtsK alpha
-    or gamma domain (above their own GA), is longer than max_len, or scores below the
-    floor for its genome. Hits of the alpha/gamma profiles are themselves only trusted at
-    >= their GA.
+    best PF01580 score. A protein is excluded when it carries the chromosomal FtsK alpha or
+    gamma domain (above their own GA), when CONJScan already placed it in a conjugation
+    system (system_genes, a set of (genome, gene)), or when it scores below the floor. Hits
+    of the alpha/gamma profiles are themselves only trusted at >= their GA.
 
-    min_score (20) sits below Pfam's GA of 24, which is what lets the Mollicute TraE
-    proteins through (20.5-22.2 bits). It is deliberately NOT lowered to ~17 bits
-    (E ~ 1e-3), even though that would admit the 726 aa TraB of AICE pSE211 at 17.4: in
-    that band PF01580 starts matching other P-loop ATPases of the FtsK/HerA superfamily,
-    and neither the alpha/gamma domain test nor the length cap removes any of them. Across
-    the benchmark a 17-bit floor admits 51 extra in-region proteins in 11 species, most of
-    them in hosts that have no TraB or TraE at all. Telling those apart needs host
-    taxonomy, which this pipeline does not have (it is given assemblies only).
+    min_score (20) sits below Pfam's GA of 24, which is what lets a sub-GA AICE TraB
+    through. It is deliberately NOT lowered to ~17 bits (E ~ 1e-3), even though that would
+    admit the 726 aa TraB of AICE pSE211 at 17.4: in that band PF01580 starts matching other
+    P-loop ATPases of the FtsK/HerA superfamily, and the alpha/gamma domain test does not
+    remove them. Across the benchmark a 17-bit floor admits 51 extra in-region proteins in 11
+    species, most in hosts with no TraB at all.
     """
     by_protein, length, score = defaultdict(set), {}, {}
     for h in hits:
@@ -127,22 +125,11 @@ def candidate_translocases(hits, max_len, ga, min_score, system_genes=frozenset(
             out[key] = "chromosomal_ftsk_domains"
         elif key in system_genes:
             out[key] = "conjugation_system_component"
-        elif length[key] > max_len:
-            out[key] = f"longer_than_{max_len}aa"
         elif score[key] < min_score:
             out[key] = f"score_below_{min_score}"
         else:
             out[key] = ""          # kept
     return out, length, score
-
-
-def mollicute_genomes(contigs, gc_by_genome, max_mb, max_gc):
-    """Genomes that look like Mollicutes: small and AT-rich (integrase not required)."""
-    size = defaultdict(int)
-    for c in contigs:
-        size[c["genome"]] += int(c["length"])
-    return {g for g, bp in size.items()
-            if bp <= max_mb * 1e6 and 0 < float(gc_by_genome.get(g, 1)) <= max_gc}
 
 
 def main():
@@ -157,17 +144,7 @@ def main():
     ap.add_argument("--trna", help="trna.tsv (trna_proximity.py); its trna_dr_overlap column "
                                    "lets an att pair on a tRNA stand in for an integrase")
     ap.add_argument("--hmm", required=True, help="db/pfam/translocase.hmm (for the GA cutoff)")
-    ap.add_argument("--gc", required=True)
-    ap.add_argument("--input-contigs", required=True)
     ap.add_argument("-o", "--outdir", required=True)
-    ap.add_argument("--max-len", type=int, default=900,
-                    help="maximum protein length of a mobility translocase in aa "
-                         "(default: 700; chromosomal FtsK is longer)")
-    ap.add_argument("--mollicute-max-mb", type=float, default=2.0,
-                    help="genomes at most this large (Mb) may use the TraE rule "
-                         "(default: 2.0)")
-    ap.add_argument("--mollicute-max-gc", type=float, default=0.35,
-                    help="and with at most this GC fraction (default: 0.35)")
     ap.add_argument("--min-score", type=float, default=20.0,
                     help="minimum PF01580 score in an ordinary host (default: 20; Pfam's "
                          "gathering threshold is 24)")
@@ -194,17 +171,8 @@ def main():
         for h in read_domtbl(tbl):
             if h["accession"] in TRANSLOCASE_ROLES:
                 hits.append({"genome": tbl.stem, **h})
-    gc_rows = read_tsv(args.gc)
     region_genome = {r["region_id"]: r["genome"] for r in regions}
-    gc_by_genome = {}
-    for r in gc_rows:
-        g = region_genome.get(r["region_id"])
-        if g and r["genome_gc"]:
-            gc_by_genome[g] = r["genome_gc"]
-    mollicute = mollicute_genomes(read_tsv(args.input_contigs), gc_by_genome,
-                                  args.mollicute_max_mb, args.mollicute_max_gc)
-    verdict, length, score = candidate_translocases(hits, args.max_len, ga, args.min_score,
-                                                    system_genes)
+    verdict, length, score = candidate_translocases(hits, ga, args.min_score, system_genes)
 
     per_region = defaultdict(list)
     hit_rows = []
@@ -239,12 +207,9 @@ def main():
             # and hmmsearch --cut_ga requires both, so integrase.tsv reports nothing for the
             # region. The 94 bp repeat on tRNA-Tyr(gta) is the evidence that survives.
             integrated = integrase.get(rid) or att_on_trna.get(rid)
-            if integrated and best_score >= ga_translocase:
-                rule = "traB"               # translocase at GA + evidence of integration
-            elif genome in mollicute:
-                rule = "traE"               # Mollicute host: neither is required
-            elif integrated:
-                rule = "traB"               # sub-GA elsewhere: kept, but degenerate
+            if integrated:
+                rule = "traB"               # translocase + evidence of integration
+                                            # (sub-GA is kept, but marked degenerate below)
             # degenerate: the domain is there, the protein is too short or too diverged
             degenerate = bool(rule) and (best_score < ga_translocase
                                          or best_len < args.min_intact_len)
@@ -261,22 +226,17 @@ def main():
 
     write_tsv(out / "translocase_hits.tsv", hit_rows, HIT_COLS)
     write_tsv(out / "translocase.tsv", rows, COLS)
-    write_versions(out / "versions.txt", max_len=args.max_len,
+    write_versions(out / "versions.txt",
                    pfam_ga_PF01580=ga[TRANSLOCASE], min_score=args.min_score,
-
                    min_intact_len=args.min_intact_len,
-                   mollicute_max_mb=args.mollicute_max_mb,
-                   mollicute_max_gc=args.mollicute_max_gc,
-                   mollicute_genomes=";".join(sorted(mollicute)) or "none",
+                   length_cap="none (removed; the alpha/gamma domain test replaces it)",
                    seed="not applicable (deterministic)")
     append_upstream_versions(out / "versions.txt", Path(args.hmmsearch).parent)
     kept = sum(1 for r in rows if r["translocase"])
     print(f"{len(hits)} FtsK-family domain hits; "
-          f"{sum(1 for v in verdict.values() if not v)} proteins pass the TraB/TraE filter; "
+          f"{sum(1 for v in verdict.values() if not v)} proteins pass the TraB filter; "
           f"{kept} of {len(rows)} regions carry one "
-          f"({sum(1 for r in rows if r['translocase_rule'] == 'traB')} traB, "
-          f"{sum(1 for r in rows if r['translocase_rule'] == 'traE')} traE; "
-          f"{sum(1 for r in rows if r['translocase_degenerate'])} degenerate) -> {out}")
+          f"({sum(1 for r in rows if r['translocase_degenerate'])} degenerate) -> {out}")
 
 
 if __name__ == "__main__":
